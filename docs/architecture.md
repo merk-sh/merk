@@ -25,20 +25,26 @@ The indexer is the only component that talks to the chain.
 eth_getLogs(range) ──▶ RawLog ──▶ Decoder(venue) ──▶ Fill / Transfer
                                                         │
                                                         ▼
-                                                Postgres (events)
+                                                Postgres (events, pool swaps)
                                                         │
                                                         ▼
-                                  merk-core::ledger  ──▶ positions, realized PnL
+               carried wallet state + one epoch ──▶ merk-core::advance ──▶ EpochSummary
                                                         │
                                                         ▼
-                                  merk-core::metrics ──▶ WalletRecord
+                         summaries over epochs [a, b] ──▶ fold_window ──▶ window metrics
 ```
 
 ### Storage
 
-Postgres holds the canonical history (`blocks`, `fills`, `transfers`),
-declared price inputs (`price_points`), derived `wallet_records`, and
-committed `roots`. Schema: [`crates/merk-indexer/migrations`](../crates/merk-indexer/migrations).
+Postgres holds the canonical history (`blocks`, `fills`, `transfers`,
+`pool_swaps`), declared inputs (`price_points`, `corporate_actions`), carried
+`wallet_state`, committed `epoch_summaries`, and `roots`.
+
+### Scoring
+
+Scoring is incremental: each run scores one fixed-length epoch from that
+epoch's events plus carried state, never the full history. Epochs anchor
+truth; windows (7d, 30d, all) are views folded from summaries. Schema: [`crates/merk-indexer/migrations`](../crates/merk-indexer/migrations).
 
 The indexed history is the core asset. Daily backups are mandatory.
 
@@ -46,8 +52,8 @@ The indexed history is the core asset. Daily backups are mandatory.
 
 At each epoch:
 
-1. Serialize every leaf (one per wallet record, plus one per price input) in
-   canonical byte order.
+1. Serialize every leaf (one per epoch summary, plus every price input and
+   corporate action the epoch used) in canonical byte order.
 2. Build a binary Merkle tree with domain-separated hashing (leaf vs. node
    prefixes, sorted pairs).
 3. Post `(epoch, root, fromBlock, toBlock, specVersion)` to
@@ -76,7 +82,7 @@ transactions behind it.
 Scoring must be a pure function of committed inputs:
 
 ```
-record = score(spec_version, events[wallet], prices)
+summary = advance(state, spec_version, epoch_events[wallet], prices)
 ```
 
 Keeping `merk-core` free of networking, clocks, randomness and floating

@@ -7,7 +7,7 @@ Container images and a compose stack for running Merk.
 | `postgres` | `postgres:16` | Canonical indexed history. Back it up daily. |
 | `migrate` | `merk-indexer` | Applies schema migrations, then exits |
 | `indexer` | `merk-indexer` | Follows the chain head (`tail`) |
-| `scorer` | `merk-indexer` | Scores a new epoch every `MERK_EPOCH_SECONDS` |
+| `scorer` | `merk-indexer` | Scores every completed one-hour epoch, checking every 5 minutes |
 | `api` | `merk-api` | REST API on port 8080 |
 | `committer` | `merk-api` | Posts epoch roots on-chain (profile `commit`) |
 
