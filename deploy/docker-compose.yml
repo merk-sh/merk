@@ -1,24 +1,25 @@
 # Full Merk stack. From the repository root:
 #
-#   cp .env.example .env            # set MERK_RPC_URL at minimum
-#   docker compose -f deploy/docker-compose.yml up -d
+#   cp .env.example .env            # set MERK_RPC_URL and POSTGRES_PASSWORD
+#   docker compose --env-file .env -f deploy/docker-compose.yml up -d
 #
-# Root posting is opt-in: set MERK_COMMITMENT_ADDRESS and MERK_COMMITTER_KEY,
-# then add `--profile commit`.
+# Root posting is opt-in: copy .env.committer.example to .env.committer, set
+# the key there, set MERK_COMMITMENT_ADDRESS in .env, then add
+# `--profile commit`. Only the committer container ever sees the key.
 
 name: merk
 
 x-env: &env
   env_file: ../.env
   environment:
-    DATABASE_URL: postgres://merk:merk@postgres:5432/merk
+    DATABASE_URL: postgres://merk:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/merk
 
 services:
   postgres:
     image: postgres:16
     environment:
       POSTGRES_USER: merk
-      POSTGRES_PASSWORD: merk
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: merk
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -26,6 +27,29 @@ services:
       test: ["CMD-SHELL", "pg_isready -U merk"]
       interval: 5s
       retries: 20
+    restart: unless-stopped
+
+  backup:
+    image: postgres:16
+    environment:
+      PGHOST: postgres
+      PGUSER: merk
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      PGDATABASE: merk
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          f=/backups/merk-$$(date -u +%Y%m%dT%H%M%SZ).dump
+          if pg_dump -Fc -f "$$f.tmp"; then mv "$$f.tmp" "$$f"; echo "backup $$f"; else rm -f "$$f.tmp"; echo "backup failed"; fi
+          find /backups -name 'merk-*.dump' -mtime +"$$BACKUP_KEEP_DAYS" -delete
+          sleep 86400
+        done
+    volumes:
+      - backups:/backups
+    depends_on:
+      postgres: { condition: service_healthy }
     restart: unless-stopped
 
   migrate:
@@ -66,8 +90,13 @@ services:
     restart: unless-stopped
 
   committer:
-    <<: *env
     image: merk-api
+    # The only service that receives the committer key.
+    env_file:
+      - ../.env
+      - ../.env.committer
+    environment:
+      DATABASE_URL: postgres://merk:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/merk
     command: ["node", "dist/commit.js", "--watch"]
     profiles: ["commit"]
     depends_on:
@@ -76,3 +105,4 @@ services:
 
 volumes:
   pgdata:
+  backups:

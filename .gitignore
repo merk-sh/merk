@@ -15,6 +15,7 @@ contracts/broadcast/
 .env
 .env.*
 !.env.example
+!.env.committer.example
 *.key
 *.pem
 
