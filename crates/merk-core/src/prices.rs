@@ -49,6 +49,18 @@ impl PriceBook {
         (t - ts <= MAX_PRICE_AGE).then_some(price)
     }
 
+    /// Latest price of `token` at or before `t` with **no** age limit. Used
+    /// only for valuing held inventory (spec §6.1), so a position keeps its
+    /// last mark through quiet periods instead of dropping to cost.
+    pub fn mark_at(&self, token: &Address, t: u64) -> Option<u128> {
+        if let Some(&p) = self.fixed.get(token) {
+            return Some(p);
+        }
+        let s = self.series.get(token)?;
+        let idx = s.partition_point(|&(ts, _)| ts <= t);
+        s.get(idx.checked_sub(1)?).map(|&(_, p)| p)
+    }
+
     /// Declare a fixed price for `token` at all times (quote assets, spec §3).
     pub fn with_fixed(mut self, token: Address, price: u128) -> Self {
         self.fixed.insert(token, price);

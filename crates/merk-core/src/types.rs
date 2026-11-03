@@ -143,56 +143,17 @@ pub mod flags {
     pub const UNTRACKED_HEAVY: u32 = 1 << 2;
 }
 
-/// The published record for one wallet over one window (spec §8).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WalletRecord {
-    /// Spec version used.
-    pub spec_version: u16,
-    /// Chain ID.
-    pub chain_id: u64,
-    /// Wallet address.
-    pub wallet: Address,
-    /// Window start (inclusive).
-    pub from_block: u64,
-    /// Window end (inclusive).
-    pub to_block: u64,
-    /// Realized PnL, USD 18 dp.
-    pub realized_pnl: i128,
-    /// Unrealized PnL at `to_block`, USD 18 dp.
-    pub unrealized_pnl: i128,
-    /// Σ fill value, USD 18 dp.
-    pub volume_usd: u128,
-    /// Proceeds from inventory with no cost basis, USD 18 dp.
-    pub untracked_proceeds: u128,
-    /// Max peak-to-trough drop in total PnL, USD 18 dp.
-    pub max_drawdown_usd: u128,
-    /// Max drawdown relative to peak capital deployed, basis points.
-    pub max_drawdown_bps: Option<u32>,
-    /// Winning closing disposals.
-    pub wins: u32,
-    /// Losing closing disposals.
-    pub losses: u32,
-    /// Number of fills (priced or not).
-    pub fill_count: u32,
-    /// Fills skipped for missing prices.
-    pub unpriced_fills: u32,
-    /// First block with any event for the wallet.
-    pub first_block: u64,
-    /// Last block with any event for the wallet.
-    pub last_block: u64,
-    /// Bitset of [`flags`].
-    pub flags: u32,
-}
-
-impl WalletRecord {
-    /// `realized_pnl + unrealized_pnl`.
-    pub fn total_pnl(&self) -> i128 {
-        self.realized_pnl.saturating_add(self.unrealized_pnl)
-    }
-
-    /// Win rate in basis points, if any wins or losses.
-    pub fn win_rate_bps(&self) -> Option<u32> {
-        let n = self.wins as u64 + self.losses as u64;
-        (n > 0).then(|| (self.wins as u64 * 10_000 / n) as u32)
-    }
+/// A declared corporate action (spec §5.4): from `block` on, quantities of
+/// `token` are multiplied by `numerator / denominator` (a 2-for-1 split is
+/// 2/1). Cost basis is unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CorporateAction {
+    /// Token affected.
+    pub token: Address,
+    /// Effective block; applied before any event in that block.
+    pub block: u64,
+    /// Ratio numerator.
+    pub numerator: u64,
+    /// Ratio denominator.
+    pub denominator: u64,
 }

@@ -30,30 +30,41 @@ fn main() {
         println!("proof  0x{}", hex(&p));
     }
 
-    let record = sample_record();
-    println!("record 0x{}", hex(&merk_core::merkle::record_leaf(&record)));
+    let summary = sample_summary();
+    println!(
+        "summary 0x{}",
+        hex(&merk_core::merkle::summary_leaf(&summary))
+    );
 }
 
-/// Fixed record used by the TypeScript encoder tests (`mcp/test`).
-fn sample_record() -> merk_core::WalletRecord {
-    merk_core::WalletRecord {
+/// Fixed summary used by the TypeScript encoder tests (`mcp/test`).
+fn sample_summary() -> merk_core::EpochSummary {
+    merk_core::EpochSummary {
         spec_version: 0,
         chain_id: 4663,
         wallet: Address([0x77; 20]),
-        from_block: 1_000,
-        to_block: 2_000,
-        realized_pnl: -1_500 * SCALE as i128,
-        unrealized_pnl: 250 * SCALE as i128,
-        volume_usd: 90_000 * SCALE,
-        untracked_proceeds: 0,
-        max_drawdown_usd: 2_000 * SCALE,
-        max_drawdown_bps: Some(1_250),
-        wins: 12,
-        losses: 7,
-        fill_count: 19,
-        unpriced_fills: 0,
+        epoch: 42,
+        prev_epoch: Some(40),
         first_block: 900,
         last_block: 1_990,
+        cum_realized_pnl: -1_500 * SCALE as i128,
+        cum_volume_usd: 90_000 * SCALE,
+        cum_untracked_proceeds: 0,
+        cum_wins: 12,
+        cum_losses: 7,
+        cum_fills: 19,
+        cum_unpriced_fills: 0,
+        unrealized_pnl: 250 * SCALE as i128,
+        open_level: -1_000 * SCALE as i128,
+        close_level: -1_250 * SCALE as i128,
+        high_level: -900 * SCALE as i128,
+        low_level: -1_400 * SCALE as i128,
+        intra_drawdown: 500 * SCALE,
+        capital_max: 16_000 * SCALE,
+        all_peak_level: 800 * SCALE as i128,
+        all_max_drawdown: 2_200 * SCALE,
+        all_max_capital: 20_000 * SCALE,
         flags: 0,
+        state_hash: [0xAB; 32],
     }
 }

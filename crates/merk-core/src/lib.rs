@@ -7,21 +7,23 @@
 //! and lets the same code run unchanged inside a zkVM guest.
 //!
 //! ```text
-//! events + prices ──▶ ledger ──▶ metrics ──▶ WalletRecord ──▶ merkle leaf
+//! state + epoch events + prices ──▶ ledger ──▶ EpochSummary ──▶ merkle leaf
+//!                                                    │
+//!                       summaries over epochs [a, b] ──▶ fold_window ──▶ WindowStats
 //! ```
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod epoch;
 pub mod fixed;
 pub mod ledger;
 pub mod merkle;
-pub mod metrics;
 pub mod prices;
 pub mod types;
 
+pub use epoch::{advance, fold_window, EpochParams, EpochSummary, WalletState, WindowStats};
 pub use ledger::Ledger;
-pub use metrics::{score_wallet, ScoreParams};
 pub use prices::PriceBook;
 pub use types::*;
 

@@ -6,7 +6,8 @@
 
 use tiny_keccak::{Hasher, Keccak};
 
-use crate::types::{PricePoint, WalletRecord};
+use crate::epoch::EpochSummary;
+use crate::types::{CorporateAction, PricePoint};
 
 /// A 32-byte hash.
 pub type Hash = [u8; 32];
@@ -19,14 +20,16 @@ const NODE_PREFIX: u8 = 0x01;
 
 /// Leaf type tags.
 pub mod leaf_type {
-    /// A [`WalletRecord`](crate::WalletRecord).
-    pub const RECORD: u8 = 0x01;
+    /// An [`EpochSummary`](crate::EpochSummary).
+    pub const SUMMARY: u8 = 0x01;
     /// A [`PricePoint`](crate::PricePoint).
     pub const PRICE: u8 = 0x02;
+    /// A [`CorporateAction`](crate::CorporateAction).
+    pub const CORPORATE_ACTION: u8 = 0x03;
 }
 
-/// Undefined `u32` sentinel in leaf encoding.
-pub const UNDEFINED_U32: u32 = u32::MAX;
+/// Sentinel for an absent optional `u64` in leaf encoding.
+pub const NONE_U64: u64 = u64::MAX;
 
 fn keccak(parts: &[&[u8]]) -> Hash {
     let mut h = Keccak::v256();
@@ -38,33 +41,52 @@ fn keccak(parts: &[&[u8]]) -> Hash {
     out
 }
 
-/// Canonical byte encoding of a record (without prefix/type).
-pub fn encode_record(r: &WalletRecord) -> Vec<u8> {
-    let mut b = Vec::with_capacity(170);
-    b.extend_from_slice(&r.spec_version.to_be_bytes());
-    b.extend_from_slice(&r.chain_id.to_be_bytes());
-    b.extend_from_slice(&r.wallet.0);
-    b.extend_from_slice(&r.from_block.to_be_bytes());
-    b.extend_from_slice(&r.to_block.to_be_bytes());
-    b.extend_from_slice(&r.realized_pnl.to_be_bytes());
-    b.extend_from_slice(&r.unrealized_pnl.to_be_bytes());
-    b.extend_from_slice(&r.volume_usd.to_be_bytes());
-    b.extend_from_slice(&r.untracked_proceeds.to_be_bytes());
-    b.extend_from_slice(&r.max_drawdown_usd.to_be_bytes());
-    b.extend_from_slice(&r.max_drawdown_bps.unwrap_or(UNDEFINED_U32).to_be_bytes());
-    b.extend_from_slice(&r.wins.to_be_bytes());
-    b.extend_from_slice(&r.losses.to_be_bytes());
-    b.extend_from_slice(&r.fill_count.to_be_bytes());
-    b.extend_from_slice(&r.unpriced_fills.to_be_bytes());
-    b.extend_from_slice(&r.first_block.to_be_bytes());
-    b.extend_from_slice(&r.last_block.to_be_bytes());
-    b.extend_from_slice(&r.flags.to_be_bytes());
+/// Canonical byte encoding of a summary (without prefix/type), spec §9.1.
+pub fn encode_summary(s: &EpochSummary) -> Vec<u8> {
+    let mut b = Vec::with_capacity(400);
+    b.extend_from_slice(&s.spec_version.to_be_bytes());
+    b.extend_from_slice(&s.chain_id.to_be_bytes());
+    b.extend_from_slice(&s.wallet.0);
+    b.extend_from_slice(&s.epoch.to_be_bytes());
+    b.extend_from_slice(&s.prev_epoch.unwrap_or(NONE_U64).to_be_bytes());
+    b.extend_from_slice(&s.first_block.to_be_bytes());
+    b.extend_from_slice(&s.last_block.to_be_bytes());
+    b.extend_from_slice(&s.cum_realized_pnl.to_be_bytes());
+    b.extend_from_slice(&s.cum_volume_usd.to_be_bytes());
+    b.extend_from_slice(&s.cum_untracked_proceeds.to_be_bytes());
+    b.extend_from_slice(&s.cum_wins.to_be_bytes());
+    b.extend_from_slice(&s.cum_losses.to_be_bytes());
+    b.extend_from_slice(&s.cum_fills.to_be_bytes());
+    b.extend_from_slice(&s.cum_unpriced_fills.to_be_bytes());
+    b.extend_from_slice(&s.unrealized_pnl.to_be_bytes());
+    b.extend_from_slice(&s.open_level.to_be_bytes());
+    b.extend_from_slice(&s.close_level.to_be_bytes());
+    b.extend_from_slice(&s.high_level.to_be_bytes());
+    b.extend_from_slice(&s.low_level.to_be_bytes());
+    b.extend_from_slice(&s.intra_drawdown.to_be_bytes());
+    b.extend_from_slice(&s.capital_max.to_be_bytes());
+    b.extend_from_slice(&s.all_peak_level.to_be_bytes());
+    b.extend_from_slice(&s.all_max_drawdown.to_be_bytes());
+    b.extend_from_slice(&s.all_max_capital.to_be_bytes());
+    b.extend_from_slice(&s.flags.to_be_bytes());
+    b.extend_from_slice(&s.state_hash);
     b
 }
 
-/// Leaf hash of a record.
-pub fn record_leaf(r: &WalletRecord) -> Hash {
-    keccak(&[&[LEAF_PREFIX, leaf_type::RECORD], &encode_record(r)])
+/// Leaf hash of an epoch summary.
+pub fn summary_leaf(s: &EpochSummary) -> Hash {
+    keccak(&[&[LEAF_PREFIX, leaf_type::SUMMARY], &encode_summary(s)])
+}
+
+/// Leaf hash of a corporate action.
+pub fn corporate_action_leaf(a: &CorporateAction) -> Hash {
+    keccak(&[
+        &[LEAF_PREFIX, leaf_type::CORPORATE_ACTION],
+        &a.token.0,
+        &a.block.to_be_bytes(),
+        &a.numerator.to_be_bytes(),
+        &a.denominator.to_be_bytes(),
+    ])
 }
 
 /// Leaf hash of a price point.
@@ -200,30 +222,42 @@ mod tests {
     }
 
     #[test]
-    fn record_encoding_is_fixed_width() {
-        let r = WalletRecord {
+    fn summary_encoding_is_fixed_width() {
+        let s = EpochSummary {
             spec_version: 0,
             chain_id: 4663,
             wallet: crate::Address([0x11; 20]),
-            from_block: 0,
-            to_block: 0,
-            realized_pnl: -1,
-            unrealized_pnl: 0,
-            volume_usd: 0,
-            untracked_proceeds: 0,
-            max_drawdown_usd: 0,
-            max_drawdown_bps: None,
-            wins: 0,
-            losses: 0,
-            fill_count: 0,
-            unpriced_fills: 0,
+            epoch: 0,
+            prev_epoch: None,
             first_block: 0,
             last_block: 0,
+            cum_realized_pnl: -1,
+            cum_volume_usd: 0,
+            cum_untracked_proceeds: 0,
+            cum_wins: 0,
+            cum_losses: 0,
+            cum_fills: 0,
+            cum_unpriced_fills: 0,
+            unrealized_pnl: 0,
+            open_level: 0,
+            close_level: 0,
+            high_level: 0,
+            low_level: 0,
+            intra_drawdown: 0,
+            capital_max: 0,
+            all_peak_level: 0,
+            all_max_drawdown: 0,
+            all_max_capital: 0,
             flags: 0,
+            state_hash: [0; 32],
         };
-        let e = encode_record(&r);
-        assert_eq!(e.len(), 2 + 8 + 20 + 8 + 8 + 16 * 5 + 4 * 5 + 8 + 8 + 4);
-        // realized_pnl = −1 is all 0xFF in two's complement.
-        assert_eq!(&e[46..62], &[0xFF; 16]);
+        let e = encode_summary(&s);
+        assert_eq!(
+            e.len(),
+            2 + 8 + 20 + 8 * 4 + 16 * 3 + 8 * 4 + 16 * 10 + 4 + 32
+        );
+        // prev_epoch None is all 0xFF; cum_realized_pnl = −1 is all 0xFF.
+        assert_eq!(&e[38..46], &[0xFF; 8]);
+        assert_eq!(&e[62..78], &[0xFF; 16]);
     }
 }

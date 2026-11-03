@@ -66,7 +66,7 @@ pub struct FillOutcome {
 }
 
 /// Per-wallet ledger.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Ledger {
     positions: BTreeMap<Address, Position>,
     /// Accumulated realized PnL (USD 18 dp).
@@ -120,10 +120,62 @@ impl Ledger {
         out
     }
 
-    /// Inbound transfer: inventory with no cost basis (spec §5.3).
-    pub fn transfer_in(&mut self, token: Address, amount: u128) {
+    /// Inbound transfer (spec §5.3). With a `cost` (the transfer's value at
+    /// the committed mark) the inventory is tracked at that cost basis, so
+    /// the transfer itself is never a gain or loss. Without one (the token is
+    /// unpriced at that moment) it is untracked and can never produce PnL.
+    pub fn transfer_in(&mut self, token: Address, amount: u128, cost: Option<u128>) {
         let p = self.positions.entry(token).or_default();
-        p.untracked_qty = p.untracked_qty.saturating_add(amount);
+        match cost {
+            Some(c) => {
+                p.tracked_qty = p.tracked_qty.saturating_add(amount);
+                p.tracked_cost = p.tracked_cost.saturating_add(c);
+            }
+            None => p.untracked_qty = p.untracked_qty.saturating_add(amount),
+        }
+    }
+
+    /// Corporate action (spec §5.4): quantities scale by `num / den`, cost
+    /// basis is unchanged.
+    pub fn split(&mut self, token: Address, num: u64, den: u64) {
+        if den == 0 {
+            return;
+        }
+        if let Some(p) = self.positions.get_mut(&token) {
+            p.tracked_qty = mul_div(p.tracked_qty, num as u128, den as u128).unwrap_or(u128::MAX);
+            p.untracked_qty =
+                mul_div(p.untracked_qty, num as u128, den as u128).unwrap_or(u128::MAX);
+        }
+    }
+
+    /// Non-empty positions in canonical token order.
+    pub fn positions(&self) -> impl Iterator<Item = (&Address, &Position)> {
+        self.positions
+            .iter()
+            .filter(|(_, p)| **p != Position::default())
+    }
+
+    /// Rebuild a ledger from persisted parts.
+    pub fn from_parts(
+        positions: impl IntoIterator<Item = (Address, Position)>,
+        realized_pnl: i128,
+        untracked_proceeds: u128,
+        inventory_deficit: bool,
+    ) -> Self {
+        Ledger {
+            positions: positions.into_iter().collect(),
+            realized_pnl,
+            untracked_proceeds,
+            inventory_deficit,
+        }
+    }
+
+    /// True if any non-quote tracked position has a mark, i.e. the wallet's
+    /// valuation can move with prices.
+    pub fn is_exposed(&self, prices: &PriceBook, quote: &BTreeSet<Address>, t: u64) -> bool {
+        self.positions().any(|(token, p)| {
+            !quote.contains(token) && p.tracked_qty > 0 && prices.mark_at(token, t).is_some()
+        })
     }
 
     /// Outbound transfer: removed at cost, no PnL (spec §5.3).
@@ -132,12 +184,13 @@ impl Ledger {
         self.inventory_deficit |= r.deficit;
     }
 
-    /// Unrealized PnL at time `t` over priced tokens (spec §6.1).
+    /// Unrealized PnL at time `t`, valuing tracked inventory at the latest
+    /// mark (spec §6.1). Tokens never marked contribute 0.
     pub fn unrealized_pnl(&self, prices: &PriceBook, t: u64) -> i128 {
         self.positions
             .iter()
             .filter_map(|(token, p)| {
-                let price = prices.price_at(token, t)?;
+                let price = prices.mark_at(token, t)?;
                 let mv = value(p.tracked_qty, price)?;
                 Some(mv as i128 - p.tracked_cost as i128)
             })
@@ -165,7 +218,7 @@ mod tests {
     #[test]
     fn round_trip_realizes_gain() {
         let mut l = Ledger::new();
-        l.transfer_in(USD, 100 * SCALE);
+        l.transfer_in(USD, 100 * SCALE, None);
         // buy 1 NVDA for $100
         l.apply_fill(USD, 100 * SCALE, NVDA, SCALE, 100 * SCALE);
         // sell it for $130
@@ -179,7 +232,7 @@ mod tests {
     fn donations_never_create_pnl() {
         let mut l = Ledger::new();
         // someone sends the wallet 10 NVDA
-        l.transfer_in(NVDA, 10 * SCALE);
+        l.transfer_in(NVDA, 10 * SCALE, None);
         let o = l.apply_fill(NVDA, 10 * SCALE, USD, 1_000 * SCALE, 1_000 * SCALE);
         assert_eq!(o.realized, None);
         assert_eq!(l.realized_pnl, 0);
@@ -190,8 +243,8 @@ mod tests {
     fn mixed_inventory_splits_proportionally() {
         let mut l = Ledger::new();
         l.apply_fill(USD, 100 * SCALE, NVDA, SCALE, 100 * SCALE); // 1 tracked @ $100
-        l.transfer_in(NVDA, SCALE); // 1 untracked
-                                    // sell both for $300
+        l.transfer_in(NVDA, SCALE, None); // 1 untracked
+                                          // sell both for $300
         let o = l.apply_fill(NVDA, 2 * SCALE, USD, 300 * SCALE, 300 * SCALE);
         assert_eq!(o.realized, Some(50 * SCALE as i128)); // $150 − $100
         assert_eq!(o.untracked_proceeds, 150 * SCALE);
@@ -204,6 +257,24 @@ mod tests {
         assert!(l.inventory_deficit);
         assert_eq!(l.realized_pnl, 0);
         assert_eq!(l.untracked_proceeds, 100 * SCALE);
+    }
+
+    #[test]
+    fn priced_transfer_in_is_tracked_at_mark() {
+        let mut l = Ledger::new();
+        l.transfer_in(NVDA, SCALE, Some(100 * SCALE)); // bridged in, worth $100
+        let o = l.apply_fill(NVDA, SCALE, USD, 120 * SCALE, 120 * SCALE);
+        assert_eq!(o.realized, Some(20 * SCALE as i128)); // only the move after arrival
+        assert_eq!(l.untracked_proceeds, 0);
+    }
+
+    #[test]
+    fn split_scales_quantity_not_cost() {
+        let mut l = Ledger::new();
+        l.apply_fill(USD, 100 * SCALE, NVDA, SCALE, 100 * SCALE);
+        l.split(NVDA, 10, 1);
+        let p = l.position(&NVDA);
+        assert_eq!((p.tracked_qty, p.tracked_cost), (10 * SCALE, 100 * SCALE));
     }
 
     #[test]
