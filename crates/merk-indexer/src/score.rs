@@ -270,16 +270,22 @@ pub async fn run_epoch(
     .await
     .context("insert root (epoch already scored?)")?;
     let ins = tx
-        .prepare("INSERT INTO wallet_records (epoch, wallet, leaf, record) VALUES ($1, $2, $3, $4)")
+        .prepare("INSERT INTO wallet_records (epoch, wallet, leaf, record, proof) VALUES ($1, $2, $3, $4, $5)")
         .await?;
     for r in &records {
+        let leaf = record_leaf(r);
+        let proof: Vec<u8> = tree
+            .proof(&leaf)
+            .context("record leaf missing from its own tree")?
+            .concat();
         tx.execute(
             &ins,
             &[
                 &epoch_i,
                 &r.wallet.0.as_slice(),
-                &record_leaf(r).as_slice(),
+                &leaf.as_slice(),
                 &record_json(r),
+                &proof,
             ],
         )
         .await?;

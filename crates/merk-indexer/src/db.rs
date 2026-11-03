@@ -6,7 +6,10 @@ use tokio_postgres::{Client, NoTls, Transaction};
 
 use crate::decode::Decoded;
 
-const MIGRATIONS: &[(i32, &str)] = &[(1, include_str!("../migrations/0001_init.sql"))];
+const MIGRATIONS: &[(i32, &str)] = &[
+    (1, include_str!("../migrations/0001_init.sql")),
+    (2, include_str!("../migrations/0002_proofs.sql")),
+];
 
 /// Cursor key: last block fully indexed.
 pub const CURSOR: &str = "last_indexed_block";
