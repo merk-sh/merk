@@ -8,6 +8,7 @@ use crate::types::Address;
 
 /// Holdings of one token.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Position {
     /// Quantity acquired through fills (18 dp).
     pub tracked_qty: u128,
@@ -67,7 +68,9 @@ pub struct FillOutcome {
 
 /// Per-wallet ledger.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Ledger {
+    #[cfg_attr(feature = "serde", serde(with = "positions_as_list"))]
     positions: BTreeMap<Address, Position>,
     /// Accumulated realized PnL (USD 18 dp).
     pub realized_pnl: i128,
@@ -204,6 +207,33 @@ impl Ledger {
             .filter(|(t, _)| !quote.contains(t))
             .map(|(_, p)| p.tracked_cost)
             .fold(0u128, u128::saturating_add)
+    }
+}
+
+/// Positions serialize as a `[(token, position)]` list, so formats without
+/// non-string map keys (JSON) work too.
+#[cfg(feature = "serde")]
+mod positions_as_list {
+    use std::collections::BTreeMap;
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::Position;
+    use crate::types::Address;
+
+    pub fn serialize<S: Serializer>(
+        m: &BTreeMap<Address, Position>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        m.iter().collect::<Vec<_>>().serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<BTreeMap<Address, Position>, D::Error> {
+        Ok(Vec::<(Address, Position)>::deserialize(d)?
+            .into_iter()
+            .collect())
     }
 }
 

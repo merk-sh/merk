@@ -7,9 +7,14 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+# Serialize core types, e.g. as zkVM program inputs.
+serde = ["dep:serde"]
+
 [dependencies]
 tiny-keccak.workspace = true
 ruint.workspace = true
+serde = { workspace = true, optional = true }
 
 [dev-dependencies]
 hex.workspace = true

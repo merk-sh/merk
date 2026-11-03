@@ -21,6 +21,7 @@ use crate::SPEC_VERSION;
 
 /// Everything about a wallet that carries across epochs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct WalletState {
     /// Positions and realized PnL.
     pub ledger: Ledger,
@@ -75,6 +76,7 @@ pub struct EpochParams {
 /// `open/close/high/low_level` and `intra_drawdown` describe the valuation
 /// path inside this epoch only.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct EpochSummary {
     /// Spec version used.
     pub spec_version: u16,

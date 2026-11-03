@@ -26,6 +26,7 @@ use crate::types::{Address, CorporateAction, Direction, Event, PricePoint};
 
 /// Epoch metadata committed in the tree (spec §9.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct EpochHeader {
     /// Spec version.
     pub spec_version: u16,

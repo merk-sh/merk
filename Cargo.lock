@@ -892,6 +892,7 @@ version = "0.0.1"
 dependencies = [
  "hex",
  "ruint",
+ "serde",
  "tiny-keccak",
 ]
 
@@ -904,6 +905,7 @@ dependencies = [
  "futures",
  "hex",
  "merk-core",
+ "merk-program",
  "reqwest",
  "ruint",
  "serde",
@@ -914,6 +916,15 @@ dependencies = [
  "tokio-postgres",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "merk-program"
+version = "0.0.1"
+dependencies = [
+ "merk-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

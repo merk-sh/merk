@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/merk-core", "crates/merk-indexer"]
+members = ["crates/merk-core", "crates/merk-indexer", "crates/merk-program"]
+exclude = ["crates/merk-program/guest"]
 
 [workspace.package]
 version = "0.0.1"

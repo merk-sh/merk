@@ -4,6 +4,7 @@ use core::fmt;
 
 /// A 20-byte EVM address.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Address(pub [u8; 20]);
 
 impl Address {
@@ -43,6 +44,7 @@ impl fmt::Display for Address {
 /// Canonical position of an event on chain. Events are processed in
 /// ascending order of this key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct EventKey {
     /// Block number.
     pub block: u64,
@@ -54,6 +56,7 @@ pub struct EventKey {
 
 /// A collapsed swap: the wallet sold one token and bought another in one tx.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Fill {
     /// Ordering key.
     pub key: EventKey,
@@ -73,6 +76,7 @@ pub struct Fill {
 
 /// Transfer direction relative to the wallet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Direction {
     /// Tokens arrived at the wallet.
     In,
@@ -82,6 +86,7 @@ pub enum Direction {
 
 /// A non-trade token movement.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Transfer {
     /// Ordering key.
     pub key: EventKey,
@@ -97,6 +102,7 @@ pub struct Transfer {
 
 /// A wallet event.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Event {
     /// A swap.
     Fill(Fill),
@@ -124,6 +130,7 @@ impl Event {
 
 /// A declared price input (spec §3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PricePoint {
     /// Token priced.
     pub token: Address,
@@ -147,6 +154,7 @@ pub mod flags {
 /// `token` are multiplied by `numerator / denominator` (a 2-for-1 split is
 /// 2/1). Cost basis is unchanged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct CorporateAction {
     /// Token affected.
     pub token: Address,
