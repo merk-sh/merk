@@ -17,9 +17,16 @@ test epochs of mainnet data from committed inputs alone, in under 8 seconds.
 On a real wallet's input, dropping one event, doubling one price, inflating
 the prior PnL or claiming the wallet was new were each rejected.
 
-**Cost to fix later.** That wallet's proof input is about 800 KB, mostly the
-epoch's full price set. Fine for now; the first thing to slim before proving
-at scale.
+**Ran in the zkVM.** CI executes the SP1 guest (without proving) on a real
+wallet's transition from epoch 0 to epoch 1, and requires its public values
+to match the native run byte for byte. They do: 10.2 million instructions
+for a transition with 1 event and 2,195 committed prices.
+
+**Cost to fix later.** Nearly all of those instructions are hashing and
+decoding the epoch's full price set, which every wallet's proof currently
+carries (about 800 KB of input for a busy wallet). Committing prices so a
+proof only needs the tokens it touches, without losing completeness, is the
+first thing to change before proving at scale.
 
 ## 2026-11-03: ops hygiene
 
