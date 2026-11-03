@@ -326,13 +326,41 @@ next epoch starts from is pinned.
 ### 9.1 Encoding
 
 All integers are fixed-width big-endian; signed integers are two's
-complement; an absent `u64` is `0xFFFFFFFFFFFFFFFF`.
+complement; an absent `u64` is `0xFFFFFFFFFFFFFFFF`; lists are prefixed with
+their length as a `u32`.
+
+An epoch tree commits **every** input its summaries were computed from, each
+as one leaf over a complete, canonically ordered list, so a verifier can be
+sure it was given exactly the right inputs, not just inputs that exist:
 
 ```
-summary_leaf = keccak256( 0x00 ‖ 0x01 ‖ fields of §8 in order, fixed width )
-price_leaf   = keccak256( 0x00 ‖ 0x02 ‖ token(20) ‖ timestamp(8) ‖ price(16) )
-action_leaf  = keccak256( 0x00 ‖ 0x03 ‖ token(20) ‖ block(8) ‖ numerator(8) ‖ denominator(8) )
+header_leaf    = keccak256( 0x00 ‖ 0x06 ‖ spec_version(2) ‖ chain_id(8) ‖ epoch(8)
+                            ‖ from_block(8) ‖ to_block(8) ‖ start_ts(8) ‖ end_ts(8)
+                            ‖ quote[] (20 each) ‖ bridges[] (20 each) )
+price_set_leaf = keccak256( 0x00 ‖ 0x02 ‖ count ‖ for each point by (token, timestamp):
+                            token(20) ‖ timestamp(8) ‖ price(16) )
+action_leaf    = keccak256( 0x00 ‖ 0x03 ‖ count ‖ for each action by (block, token):
+                            token(20) ‖ block(8) ‖ numerator(8) ‖ denominator(8) )
+events_leaf    = keccak256( 0x00 ‖ 0x05 ‖ wallet(20) ‖ epoch(8) ‖ count ‖ events in canonical order )
+summary_leaf   = keccak256( 0x00 ‖ 0x01 ‖ fields of §8 in order, fixed width )
+```
 
+- The **price set** is every non-quote price point the epoch used: points it
+  derived inside its own time range, points committed by earlier epochs in the
+  trailing `MAX_PRICE_AGE`, the latest committed mark of every token a carried
+  wallet holds, and the points needed to value new wallets' pre-history. Quote
+  assets are fixed by the header and are not listed. Each epoch derives only
+  points inside its own time range; earlier points are reused exactly as
+  committed.
+- **Events** are canonical: ascending `(block, tx_index, log_index)`, ties
+  broken by encoding. A fill encodes as `0x01 ‖ block(8) ‖ tx_index(4) ‖
+  log_index(4) ‖ timestamp(8) ‖ venue(2) ‖ sold_token(20) ‖ sold_amount(16) ‖
+  bought_token(20) ‖ bought_amount(16)`; a transfer as `0x02 ‖ block(8) ‖
+  tx_index(4) ‖ log_index(4) ‖ timestamp(8) ‖ token(20) ‖ amount(16) ‖
+  direction(1, 0 = in)`. On a wallet's first epoch the list includes its
+  pre-history (§5.3).
+
+```
 state_hash   = keccak256( 0x00 ‖ 0x04 ‖ for each non-empty position by token:
                             token(20) ‖ tracked_qty(16) ‖ tracked_cost(16) ‖ untracked_qty(16)
                           ‖ realized_pnl(16) ‖ untracked_proceeds(16) ‖ inventory_deficit(1)
@@ -342,11 +370,15 @@ state_hash   = keccak256( 0x00 ‖ 0x04 ‖ for each non-empty position by token
                           ‖ close_level(16) ‖ peak_level(16) )
 ```
 
+With these, a summary is a pure function of committed data: the prior
+summary's carried state (pinned by its `state_hash`), the wallet's events
+leaf, the price set, the action set and the header.
+
 ### 9.2 Tree
 
-- An epoch's leaves are its summaries, every price input it used, and every
-  declared corporate action. Leaves are sorted ascending by hash and
-  deduplicated.
+- An epoch's leaves are its header, price set and action set, plus one summary
+  leaf and one events leaf per wallet with a summary. Leaves are sorted
+  ascending by hash and deduplicated.
 - Internal node: `keccak256( 0x01 ‖ min(a, b) ‖ max(a, b) )`.
 - A node without a sibling at its level is promoted unchanged.
 - The root of an empty tree is `bytes32(0)`.
@@ -360,6 +392,13 @@ Each epoch posts `(epoch, root, from_block, to_block, spec_version)` to the
 commitment contract. Epochs are sequential and their block ranges contiguous.
 A summary is committed for an epoch iff its leaf has a Merkle path to that
 epoch's root.
+
+### 9.4 History requirement
+
+Pre-history (§5.3) depends on the indexed history before an epoch, so an
+epoch MUST NOT be scored unless the history is indexed contiguously from the
+chain's first block through the epoch's last block. Scored otherwise, a new
+wallet's record would silently miss earlier deposits.
 
 ## 10. Known limitations and open questions
 
