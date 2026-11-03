@@ -9,6 +9,8 @@ use crate::decode::Decoded;
 const MIGRATIONS: &[(i32, &str)] = &[
     (1, include_str!("../migrations/0001_init.sql")),
     (2, include_str!("../migrations/0002_proofs.sql")),
+    (3, include_str!("../migrations/0003_epochs.sql")),
+    (4, include_str!("../migrations/0004_pool_swaps.sql")),
 ];
 
 /// Cursor key: last block fully indexed.
@@ -26,11 +28,35 @@ pub async fn connect(url: &str) -> Result<Client> {
     Ok(client)
 }
 
-pub async fn migrate(db: &Client) -> Result<()> {
+/// Apply pending migrations in order. Each runs once, in its own transaction,
+/// and is recorded in `schema_migrations`.
+pub async fn migrate(db: &mut Client) -> Result<()> {
+    db.batch_execute(
+        "CREATE TABLE IF NOT EXISTS schema_migrations (
+             version INTEGER PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())",
+    )
+    .await?;
     for (version, sql) in MIGRATIONS {
-        db.batch_execute(sql)
+        let done = db
+            .query_opt(
+                "SELECT 1 FROM schema_migrations WHERE version = $1",
+                &[version],
+            )
+            .await?
+            .is_some();
+        if done {
+            continue;
+        }
+        let tx = db.transaction().await?;
+        tx.batch_execute(sql)
             .await
             .with_context(|| format!("migration {version}"))?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT DO NOTHING",
+            &[version],
+        )
+        .await?;
+        tx.commit().await?;
         tracing::info!(version, "migration applied");
     }
     Ok(())
@@ -43,10 +69,12 @@ pub async fn cursor(db: &Client) -> Result<Option<u64>> {
     Ok(row.map(|r| r.get::<_, i64>(0) as u64))
 }
 
+/// Advance the cursor. It never moves backwards, so backfilling an older
+/// range does not disturb a running tail.
 pub async fn set_cursor(tx: &Transaction<'_>, block: u64) -> Result<()> {
     tx.execute(
         "INSERT INTO indexer_state (key, value) VALUES ($1, $2)
-         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+         ON CONFLICT (key) DO UPDATE SET value = GREATEST(indexer_state.value, EXCLUDED.value)",
         &[&CURSOR, &(block as i64)],
     )
     .await?;
@@ -66,6 +94,27 @@ pub async fn insert_block(
     )
     .await?;
     Ok(())
+}
+
+/// Stored `(number, hash, timestamp)` for blocks in `[from, to]`.
+pub async fn blocks_in(db: &Client, from: u64, to: u64) -> Result<Vec<(u64, String, u64)>> {
+    let rows = db
+        .query(
+            "SELECT number, hash, timestamp FROM blocks WHERE number BETWEEN $1 AND $2 AND timestamp > 0",
+            &[&(from as i64), &(to as i64)],
+        )
+        .await?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            let hash: Vec<u8> = r.get(1);
+            (
+                r.get::<_, i64>(0) as u64,
+                format!("0x{}", hex::encode(hash)),
+                r.get::<_, i64>(2) as u64,
+            )
+        })
+        .collect())
 }
 
 pub async fn known_tokens(db: &Client) -> Result<std::collections::HashSet<Address>> {
@@ -115,6 +164,33 @@ pub async fn insert_decoded(tx: &Transaction<'_>, d: &Decoded) -> Result<()> {
                 &f.sold_amount.to_string(),
                 &f.bought_token.0.as_slice(),
                 &f.bought_amount.to_string(),
+            ],
+        )
+        .await?;
+    }
+
+    let swap = tx
+        .prepare(
+            "INSERT INTO pool_swaps (block, tx_index, log_index, pool, trader, venue,
+                                     sold_token, sold_amount, bought_token, bought_amount)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text::numeric, $9, $10::text::numeric)
+             ON CONFLICT DO NOTHING",
+        )
+        .await?;
+    for p in &d.pool_swaps {
+        tx.execute(
+            &swap,
+            &[
+                &(p.key.block as i64),
+                &(p.key.tx_index as i32),
+                &(p.key.log_index as i32),
+                &p.pool.0.as_slice(),
+                &p.trader.0.as_slice(),
+                &(p.venue as i16),
+                &p.sold_token.0.as_slice(),
+                &p.sold_amount.to_string(),
+                &p.bought_token.0.as_slice(),
+                &p.bought_amount.to_string(),
             ],
         )
         .await?;

@@ -90,6 +90,12 @@ impl<'a> Ingest<'a> {
                 *entry = meta;
             }
         }
+        // Blocks already stored (e.g. when re-indexing) need no header call.
+        for (number, hash, ts) in db::blocks_in(self.db, from, to).await? {
+            blocks
+                .entry(number)
+                .and_modify(|m| *m = Some((hash.clone(), ts)));
+        }
         let rpc = self.rpc;
         let headers: Vec<(u64, String, u64)> = futures::stream::iter(blocks)
             .map(|(number, meta)| async move {
@@ -114,6 +120,10 @@ impl<'a> Ingest<'a> {
         }
         for t in &decoded.transfers {
             new_tokens.insert(t.token);
+        }
+        for p in &decoded.pool_swaps {
+            new_tokens.insert(p.sold_token);
+            new_tokens.insert(p.bought_token);
         }
         new_tokens.retain(|t| !self.tokens.contains(t));
         let found: Vec<(Address, Option<u8>)> = futures::stream::iter(new_tokens)

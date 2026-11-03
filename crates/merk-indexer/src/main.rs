@@ -64,15 +64,16 @@ enum Cmd {
     },
     /// Score an epoch from indexed data and store its records and root.
     Score {
-        /// Defaults to the next epoch.
+        /// Score every completed epoch, not just the next one.
         #[arg(long)]
-        epoch: Option<u64>,
-        /// Defaults to the previous epoch's to_block + 1.
+        all: bool,
+        /// Epoch length. The spec fixes 3600; other values are for testing.
+        #[arg(long, env = "MERK_EPOCH_SECONDS", default_value_t = score::EPOCH_SECONDS)]
+        epoch_seconds: u64,
+        /// Start of epoch 0 (unix seconds). Defaults to the first full period
+        /// after the earliest indexed block.
         #[arg(long)]
-        from: Option<u64>,
-        /// Defaults to the indexer cursor.
-        #[arg(long)]
-        to: Option<u64>,
+        genesis_ts: Option<u64>,
     },
     /// Resume from the cursor and follow the head.
     Tail {
@@ -103,19 +104,25 @@ async fn main() -> Result<()> {
 
     match cli.cmd {
         Cmd::CheckRpc => check_rpc(&rpc, cli.chunk).await,
-        Cmd::Migrate => db::migrate(&db::connect(&cli.database_url).await?).await,
+        Cmd::Migrate => db::migrate(&mut db::connect(&cli.database_url).await?).await,
         Cmd::Peek { blocks } => peek(&rpc, blocks).await,
-        Cmd::Score { epoch, from, to } => {
+        Cmd::Score {
+            all,
+            epoch_seconds,
+            genesis_ts,
+        } => {
             let mut db = db::connect(&cli.database_url).await?;
-            let to = match to {
-                Some(t) => t,
-                None => db::cursor(&db)
-                    .await?
-                    .ok_or_else(|| anyhow::anyhow!("nothing indexed yet"))?,
-            };
-            let out = score::run_epoch(&mut db, &score::ChainInputs::robinhood(), epoch, from, to)
-                .await?;
-            print_epoch(&out);
+            let inputs = score::ChainInputs::robinhood();
+            loop {
+                match score::run_epoch(&mut db, &inputs, epoch_seconds, genesis_ts).await {
+                    Ok(out) => print_epoch(&out),
+                    Err(e) if all && e.to_string().contains("not fully indexed") => break,
+                    Err(e) => return Err(e),
+                }
+                if !all {
+                    break;
+                }
+            }
             Ok(())
         }
         Cmd::Backfill {
@@ -148,40 +155,26 @@ async fn main() -> Result<()> {
 
 fn print_epoch(out: &score::EpochOutput) {
     use merk_core::{flags, SCALE};
-    let usd = |v: i128| format!("{:.2}", v as f64 / SCALE as f64);
-    println!(
-        "epoch {}  root 0x{}  wallets {}  price points {}  skipped events {}",
-        out.epoch,
-        hex::encode(out.root),
-        out.records.len(),
-        out.price_points,
-        out.skipped_events
-    );
     let clean = out
-        .records
+        .summaries
         .iter()
-        .filter(|r| r.flags & (flags::PARTIAL | flags::INVENTORY_DEFICIT) == 0)
+        .filter(|s| s.flags & (flags::PARTIAL | flags::INVENTORY_DEFICIT) == 0)
         .count();
-    println!("unflagged records {clean}");
-    let mut top: Vec<_> = out.records.iter().collect();
-    top.sort_by_key(|r| std::cmp::Reverse(r.realized_pnl));
+    let realized: i128 = out.summaries.iter().map(|s| s.cum_realized_pnl).sum();
     println!(
-        "{:<44} {:>12} {:>12} {:>12} {:>7} {:>6} {:>5}",
-        "wallet", "realized $", "unreal. $", "volume $", "dd", "w/l", "flags"
+        "epoch {:>3}  t0 {}  blocks {}..={}  root 0x{}…  summaries {:>5} ({} unflagged, {} new)  prices {}  skipped {}  Σ cum realized ${:.0}",
+        out.epoch,
+        out.start_ts,
+        out.from_block,
+        out.to_block,
+        &hex::encode(out.root)[..12],
+        out.summaries.len(),
+        clean,
+        out.new_wallets,
+        out.price_points,
+        out.skipped_events,
+        realized as f64 / SCALE as f64,
     );
-    for r in top.iter().take(10) {
-        println!(
-            "{:<44} {:>12} {:>12} {:>12} {:>7} {:>6} {:>5}",
-            r.wallet.to_string(),
-            usd(r.realized_pnl),
-            usd(r.unrealized_pnl),
-            usd(r.volume_usd as i128),
-            r.max_drawdown_bps
-                .map_or("-".into(), |b| format!("{:.1}%", b as f64 / 100.0)),
-            format!("{}/{}", r.wins, r.losses),
-            r.flags
-        );
-    }
 }
 
 async fn peek(rpc: &Rpc, blocks: u64) -> Result<()> {

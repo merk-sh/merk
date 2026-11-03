@@ -14,7 +14,7 @@
 //! addresses with more than one token up or down in a swap transaction are
 //! recorded as transfers.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use anyhow::Result;
 use merk_core::{Address, Direction, EventKey};
@@ -78,11 +78,30 @@ pub struct RawTransfer {
     pub direction: Direction,
 }
 
+/// One pool's net execution in a transaction: it received `sold_amount` of
+/// `sold_token` and sent `bought_amount` of `bought_token` (named from the
+/// trader's side). Pool-level rates are the price samples (spec §3.1):
+/// unlike a wallet's net fill, they are unaffected by router fees, burns or
+/// outputs redirected to other addresses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawPoolSwap {
+    pub key: EventKey,
+    pub pool: Address,
+    /// The tx's trading wallet (lowest address among its fills).
+    pub trader: Address,
+    pub venue: u16,
+    pub sold_token: Address,
+    pub sold_amount: U256,
+    pub bought_token: Address,
+    pub bought_amount: U256,
+}
+
 /// Decoded output of one transaction.
 #[derive(Clone, Debug, Default)]
 pub struct Decoded {
     pub fills: Vec<RawFill>,
     pub transfers: Vec<RawTransfer>,
+    pub pool_swaps: Vec<RawPoolSwap>,
 }
 
 fn topic_address(t: &str) -> Option<Address> {
@@ -115,7 +134,7 @@ pub fn decode_tx(logs: &[Log]) -> Result<Decoded> {
     let tx_index = quantity(&first.transaction_index)? as u32;
     let tx_hash = first.transaction_hash.to_lowercase();
 
-    let mut emitters = BTreeSet::new();
+    let mut emitters = BTreeMap::new();
     let mut tx_venue = None;
     let mut flows: BTreeMap<(Address, Address), Flow> = BTreeMap::new();
 
@@ -129,7 +148,7 @@ pub fn decode_tx(logs: &[Log]) -> Result<Decoded> {
         };
 
         if let Some(v) = venue_of(&topic0) {
-            emitters.insert(emitter);
+            emitters.entry(emitter).or_insert((v, log_index));
             tx_venue.get_or_insert(v);
             continue;
         }
@@ -165,10 +184,8 @@ pub fn decode_tx(logs: &[Log]) -> Result<Decoded> {
 
     // Net per (address, token).
     let mut per_addr: BTreeMap<Address, Vec<(Address, Direction, U256, u32)>> = BTreeMap::new();
+    let mut per_pool: BTreeMap<Address, Vec<(Address, Direction, U256, u32)>> = BTreeMap::new();
     for ((addr, token), f) in flows {
-        if emitters.contains(&addr) {
-            continue;
-        }
         let (dir, amt) = if f.inflow > f.outflow {
             (Direction::In, f.inflow - f.outflow)
         } else if f.outflow > f.inflow {
@@ -176,7 +193,12 @@ pub fn decode_tx(logs: &[Log]) -> Result<Decoded> {
         } else {
             continue;
         };
-        per_addr
+        let target = if emitters.contains_key(&addr) {
+            &mut per_pool
+        } else {
+            &mut per_addr
+        };
+        target
             .entry(addr)
             .or_default()
             .push((token, dir, amt, f.first_log));
@@ -217,6 +239,32 @@ pub fn decode_tx(logs: &[Log]) -> Result<Decoded> {
             });
         }
     }
+
+    // Pool samples need a trader to attribute them to (spec §3.1 wallet minimum).
+    if let Some(trader) = out.fills.iter().map(|f| f.wallet).min() {
+        for (pool, legs) in per_pool {
+            let ins: Vec<_> = legs.iter().filter(|l| l.1 == Direction::In).collect();
+            let outs: Vec<_> = legs.iter().filter(|l| l.1 == Direction::Out).collect();
+            let (&[received], &[sent]) = (ins.as_slice(), outs.as_slice()) else {
+                continue;
+            };
+            let (venue, log_index) = emitters[&pool];
+            out.pool_swaps.push(RawPoolSwap {
+                key: EventKey {
+                    block,
+                    tx_index,
+                    log_index,
+                },
+                pool,
+                trader,
+                venue,
+                sold_token: received.0,
+                sold_amount: received.2,
+                bought_token: sent.0,
+                bought_amount: sent.2,
+            });
+        }
+    }
     Ok(out)
 }
 
@@ -232,6 +280,7 @@ pub fn decode_logs(logs: &[Log]) -> Result<Decoded> {
         let d = decode_tx(logs)?;
         out.fills.extend(d.fills);
         out.transfers.extend(d.transfers);
+        out.pool_swaps.extend(d.pool_swaps);
     }
     Ok(out)
 }
@@ -333,6 +382,41 @@ mod tests {
         assert_eq!(f.bought_amount, U256::from(2));
         assert_eq!(f.venue, venue::AMM_V3);
         assert_eq!(f.key.log_index, 0);
+
+        // Each pool's own leg is a price sample, attributed to the trader.
+        assert_eq!(d.pool_swaps.len(), 2, "{d:?}");
+        let a = d
+            .pool_swaps
+            .iter()
+            .find(|p| p.pool == Address([POOL_A; 20]))
+            .unwrap();
+        assert_eq!(
+            (a.sold_token, a.sold_amount),
+            (Address([USD; 20]), U256::from(100))
+        );
+        assert_eq!(
+            (a.bought_token, a.bought_amount),
+            (Address([MID; 20]), U256::from(50))
+        );
+        assert_eq!(a.trader, Address([WALLET; 20]));
+    }
+
+    #[test]
+    fn diverted_output_still_prices_at_pool_rate() {
+        // Router buys 1,000 TKN for 100 USD, burns 990, sends the wallet 10.
+        let logs = vec![
+            transfer(USD, WALLET, ROUTER, 100, 0),
+            transfer(USD, ROUTER, POOL_A, 100, 1),
+            transfer(NVDA, POOL_A, ROUTER, 1_000, 2),
+            swap(POOL_A, TOPIC_SWAP_V2, 3),
+            transfer(NVDA, ROUTER, 0x00, 990, 4),
+            transfer(NVDA, ROUTER, WALLET, 10, 5),
+        ];
+        let d = decode_tx(&logs).unwrap();
+        // The wallet's own fill is what it actually got…
+        assert_eq!(d.fills[0].bought_amount, U256::from(10));
+        // …but the price sample is the pool's 1,000 for 100.
+        assert_eq!(d.pool_swaps[0].bought_amount, U256::from(1_000));
     }
 
     #[test]
