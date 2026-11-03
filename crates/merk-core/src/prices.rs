@@ -111,14 +111,17 @@ struct Sample {
     block: u64,
     wallet: Address,
     price: u128,
+    /// True if the trader bought the priced token.
+    buy: bool,
 }
 
-/// `(other token, its amount, the paired leg's amount)` if `pair` is on one side.
-fn against(f: &Fill, pair: Address) -> Option<(Address, u128, u128)> {
+/// `(other token, its amount, the paired leg's amount, other token was bought)`
+/// if `pair` is on exactly one side.
+fn against(f: &Fill, pair: Address) -> Option<(Address, u128, u128, bool)> {
     if f.sold_token == pair && f.bought_token != pair {
-        Some((f.bought_token, f.bought_amount, f.sold_amount))
+        Some((f.bought_token, f.bought_amount, f.sold_amount, true))
     } else if f.bought_token == pair && f.sold_token != pair {
-        Some((f.sold_token, f.sold_amount, f.bought_amount))
+        Some((f.sold_token, f.sold_amount, f.bought_amount, false))
     } else {
         None
     }
@@ -128,7 +131,7 @@ fn against(f: &Fill, pair: Address) -> Option<(Address, u128, u128)> {
 fn points_from_samples(samples: BTreeMap<Address, Vec<Sample>>) -> Vec<PricePoint> {
     let mut out = Vec::new();
     for (token, mut s) in samples {
-        s.sort_by_key(|x| (x.ts, x.block, x.wallet, x.price));
+        s.sort_by_key(|x| (x.ts, x.block, x.wallet, x.price, x.buy));
         let mut lo = 0;
         let mut i = 0;
         while i < s.len() {
@@ -144,7 +147,8 @@ fn points_from_samples(samples: BTreeMap<Address, Vec<Sample>>) -> Vec<PricePoin
             }
             let window = &s[lo..=j];
             let wallets: std::collections::BTreeSet<_> = window.iter().map(|x| x.wallet).collect();
-            if window.len() >= MIN_SAMPLES && wallets.len() >= MIN_WALLETS {
+            let two_way = window.iter().any(|x| x.buy) && window.iter().any(|x| !x.buy);
+            if window.len() >= MIN_SAMPLES && wallets.len() >= MIN_WALLETS && two_way {
                 let mut prices: Vec<u128> = window.iter().map(|x| x.price).collect();
                 prices.sort_unstable();
                 out.push(PricePoint {
@@ -170,7 +174,8 @@ fn points_from_samples(samples: BTreeMap<Address, Vec<Sample>>) -> Vec<PricePoin
 /// 3. **Points:** for each token and each block with a sample, the price is
 ///    the lower median of all samples in the trailing [`PRICE_WINDOW`],
 ///    provided there are at least [`MIN_SAMPLES`] samples from at least
-///    [`MIN_WALLETS`] distinct wallets.
+///    [`MIN_WALLETS`] distinct wallets, including at least one buy and one
+///    sell of the token.
 ///
 /// The returned book has `quote` fixed at 1 USD.
 pub fn derive_from_fills(
@@ -180,7 +185,7 @@ pub fn derive_from_fills(
 ) -> PriceBook {
     let mut direct: BTreeMap<Address, Vec<Sample>> = BTreeMap::new();
     for (wallet, f) in fills {
-        let Some((token, qty, usd)) = against(f, quote) else {
+        let Some((token, qty, usd, buy)) = against(f, quote) else {
             continue;
         };
         if usd < MIN_TRADE_USD || qty == 0 {
@@ -192,6 +197,7 @@ pub fn derive_from_fills(
                 block: f.key.block,
                 wallet: *wallet,
                 price,
+                buy,
             });
         }
     }
@@ -207,7 +213,7 @@ pub fn derive_from_fills(
     let mut all = direct;
     for (wallet, f) in fills {
         for &b in bridges {
-            let Some((token, qty, b_amt)) = against(f, b) else {
+            let Some((token, qty, b_amt, buy)) = against(f, b) else {
                 continue;
             };
             if token == quote || bridges.contains(&token) || qty == 0 {
@@ -228,6 +234,7 @@ pub fn derive_from_fills(
                     block: f.key.block,
                     wallet: *wallet,
                     price,
+                    buy,
                 });
             }
         }
@@ -306,6 +313,17 @@ mod tests {
     }
 
     #[test]
+    fn one_way_streams_are_unpriced() {
+        // Many wallets only ever buy, at an absurd implied price: no point.
+        let fills = [
+            (A, fill(1, USD, 266 * SCALE, TSLA, 8_500_000)),
+            (B, fill(2, USD, 266 * SCALE, TSLA, 5_200_000)),
+            (A, fill(3, USD, 266 * SCALE, TSLA, 7_300_000)),
+        ];
+        assert_eq!(derive_from_fills(&fills, USD, &[]).price_at(&TSLA, 3), None);
+    }
+
+    #[test]
     fn needs_samples_and_wallets() {
         // three fills, one wallet: no price
         let one_wallet = [
@@ -336,7 +354,7 @@ mod tests {
     fn window_expires_old_samples() {
         let fills = [
             (A, fill(1, USD, 100 * SCALE, TSLA, SCALE)),
-            (B, fill(2, USD, 100 * SCALE, TSLA, SCALE)),
+            (B, fill(2, TSLA, SCALE, USD, 100 * SCALE)),
             (A, fill(3, USD, 100 * SCALE, TSLA, SCALE)),
             // far later: only one sample in window, no new point
             (
@@ -358,12 +376,13 @@ mod tests {
             (A, fill(1, USD, 3_000 * SCALE, WETH, SCALE)),
             (B, fill(2, USD, 3_000 * SCALE, WETH, SCALE)),
             (A, fill(3, USD, 3_000 * SCALE, WETH, SCALE)),
-            (A, fill(4, WETH, SCALE / 100, MEME, 1_000 * SCALE)),
-            (B, fill(5, WETH, SCALE / 100, MEME, 1_000 * SCALE)),
-            (A, fill(6, MEME, 1_000 * SCALE, WETH, SCALE / 100)),
+            (B, fill(4, WETH, SCALE, USD, 3_000 * SCALE)),
+            (A, fill(5, WETH, SCALE / 100, MEME, 1_000 * SCALE)),
+            (B, fill(6, WETH, SCALE / 100, MEME, 1_000 * SCALE)),
+            (A, fill(7, MEME, 1_000 * SCALE, WETH, SCALE / 100)),
         ];
         let book = derive_from_fills(&fills, USD, &[WETH]);
-        assert_eq!(book.price_at(&WETH, 3), Some(3_000 * SCALE));
-        assert_eq!(book.price_at(&MEME, 6), Some(3 * SCALE / 100));
+        assert_eq!(book.price_at(&WETH, 4), Some(3_000 * SCALE));
+        assert_eq!(book.price_at(&MEME, 7), Some(3 * SCALE / 100));
     }
 }

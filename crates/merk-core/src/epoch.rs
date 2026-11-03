@@ -138,7 +138,8 @@ impl EpochSummary {
 }
 
 /// USD value of a fill (spec §5.1): a quote-asset leg if there is one,
-/// otherwise the bought leg, otherwise the sold leg.
+/// otherwise the lower of the two legs when both are priced, otherwise
+/// whichever leg is priced.
 pub fn fill_value(f: &Fill, prices: &PriceBook, quote: &BTreeSet<Address>) -> Option<u128> {
     let leg = |token: &Address, amount: u128| {
         prices
@@ -155,7 +156,15 @@ pub fn fill_value(f: &Fill, prices: &PriceBook, quote: &BTreeSet<Address>) -> Op
             return Some(v);
         }
     }
-    leg(&f.bought_token, f.bought_amount).or_else(|| leg(&f.sold_token, f.sold_amount))
+    // Neither leg is a quote asset: when both are priced take the lower
+    // value, so one mispriced leg cannot inflate volume or gains.
+    match (
+        leg(&f.bought_token, f.bought_amount),
+        leg(&f.sold_token, f.sold_amount),
+    ) {
+        (Some(b), Some(s)) => Some(b.min(s)),
+        (b, s) => b.or(s),
+    }
 }
 
 /// Canonical hash of carried state (spec §9.1).
