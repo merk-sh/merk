@@ -1,5 +1,7 @@
 # Merk
 
+[![ci](https://github.com/merk-sh/merk/actions/workflows/ci.yml/badge.svg)](https://github.com/merk-sh/merk/actions/workflows/ci.yml)
+
 **Proof or it didn't happen.**
 
 Merk turns an on-chain trading history into verifiable claims (realized PnL,
@@ -10,7 +12,8 @@ Target chain: **Robinhood Chain** (Arbitrum Orbit L2, chain ID `4663`).
 
 > **Status: pre-alpha.** Nothing here is production-ready. Scores are not yet
 > published. See [docs/trust-model.md](docs/trust-model.md) for exactly what is
-> and is not trust-minimized at each stage.
+> and is not trust-minimized at each stage, and the [dev log](docs/log.md) for
+> what has shipped and what broke along the way.
 
 ## How it works
 
@@ -51,24 +54,27 @@ spec is the source of truth; the code is one implementation of it.
 ## Quick start
 
 ```bash
-# Rust: core + indexer
+git clone --recurse-submodules https://github.com/merk-sh/merk && cd merk
+cp .env.example .env   # set MERK_RPC_URL, POSTGRES_PASSWORD and DATABASE_URL
+
+# Rust: core and indexer
 cargo test --workspace
 
 # Contracts
-cd contracts && forge test
+(cd contracts && forge test)
 
-# MCP server, then the API (which reuses its record and proof code)
-cd mcp && npm install && npm run build
-cd ../api && npm install && npm test
+# MCP server, then the API (which reuses its summary and proof code)
+(cd mcp && npm install && npm run build)
+(cd api && npm install && npm test)
 ```
 
-The indexer needs an archive-capable RPC endpoint and a Postgres database:
+The indexer needs an archive-capable RPC endpoint and a Postgres database
+(both set in `.env`):
 
 ```bash
-cp .env.example .env   # set MERK_RPC_URL and DATABASE_URL
 cargo run -p merk-indexer -- migrate
 cargo run -p merk-indexer -- backfill --from 0
-cargo run -p merk-indexer -- score        # records + Merkle root for the next epoch
+cargo run -p merk-indexer -- score --all  # summaries + Merkle root for each completed epoch
 ```
 
 ## Principles
