@@ -13,6 +13,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (4, include_str!("../migrations/0004_pool_swaps.sql")),
     (5, include_str!("../migrations/0005_inputs.sql")),
     (6, include_str!("../migrations/0006_indexed_ranges.sql")),
+    (7, include_str!("../migrations/0007_summary_state.sql")),
 ];
 
 /// Cursor key: last block fully indexed.

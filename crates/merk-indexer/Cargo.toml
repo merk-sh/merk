@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 merk-core.workspace = true
+merk-program = { path = "../merk-program" }
 ruint.workspace = true
 hex.workspace = true
 serde.workspace = true

@@ -1,5 +1,6 @@
 //! `merk-indexer`: Robinhood Chain ingestion for Merk.
 
+mod audit;
 mod db;
 mod decode;
 mod ingest;
@@ -79,6 +80,15 @@ enum Cmd {
         #[arg(long)]
         allow_partial_history: bool,
     },
+    /// Re-derive every committed summary from committed inputs alone, using
+    /// the stage 1 statement (merk-program). Defaults to all epochs.
+    Audit {
+        #[arg(long)]
+        epoch: Option<u64>,
+        /// Write the transition inputs (prover input) for this wallet as JSON.
+        #[arg(long)]
+        dump_wallet: Option<String>,
+    },
     /// Resume from the cursor and follow the head.
     Tail {
         #[arg(long, env = "MERK_CONFIRMATIONS", default_value_t = 12)]
@@ -99,7 +109,10 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     let rpc = Rpc::new(&cli.rpc_url)?;
 
-    if !matches!(cli.cmd, Cmd::Migrate | Cmd::Score { .. }) {
+    if !matches!(
+        cli.cmd,
+        Cmd::Migrate | Cmd::Score { .. } | Cmd::Audit { .. }
+    ) {
         let chain_id = rpc.chain_id().await?;
         if chain_id != cli.chain_id {
             bail!("RPC chain id {chain_id} != expected {}", cli.chain_id);
@@ -110,6 +123,42 @@ async fn main() -> Result<()> {
         Cmd::CheckRpc => check_rpc(&rpc, cli.chunk).await,
         Cmd::Migrate => db::migrate(&mut db::connect(&cli.database_url).await?).await,
         Cmd::Peek { blocks } => peek(&rpc, blocks).await,
+        Cmd::Audit { epoch, dump_wallet } => {
+            let db = db::connect(&cli.database_url).await?;
+            let epochs: Vec<u64> = match epoch {
+                Some(e) => vec![e],
+                None => db
+                    .query("SELECT epoch FROM roots ORDER BY epoch", &[])
+                    .await?
+                    .iter()
+                    .map(|r| r.get::<_, i64>(0) as u64)
+                    .collect(),
+            };
+            let mut failed = 0;
+            for e in epochs {
+                if let Some(w) = &dump_wallet {
+                    let w = w.to_lowercase();
+                    let inputs = audit::transition_inputs(&db, e).await?;
+                    if let Some(i) = inputs.iter().find(|i| i.wallet.to_string() == w) {
+                        println!("{}", serde_json::to_string(i)?);
+                    }
+                    continue;
+                }
+                let (n, failures) = audit::audit_epoch(&db, e).await?;
+                println!(
+                    "epoch {e:>3}: {n} summaries re-derived, {} failed",
+                    failures.len()
+                );
+                for (w, err) in failures.iter().take(5) {
+                    println!("  {w}: {err}");
+                }
+                failed += failures.len();
+            }
+            if failed > 0 {
+                bail!("{failed} summaries could not be re-derived from committed inputs");
+            }
+            Ok(())
+        }
         Cmd::Score {
             all,
             epoch_seconds,

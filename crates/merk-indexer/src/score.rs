@@ -60,7 +60,7 @@ pub struct EpochOutput {
     pub skipped_events: usize,
 }
 
-fn addr(b: Vec<u8>) -> Result<Address> {
+pub(crate) fn addr(b: Vec<u8>) -> Result<Address> {
     Ok(Address(
         b.try_into()
             .map_err(|_| anyhow::anyhow!("bad address length"))?,
@@ -71,19 +71,19 @@ fn amount(raw: &str, decimals: Option<u8>) -> Option<u128> {
     normalize(U256::from_str_radix(raw, 10).ok()?, decimals?)
 }
 
-fn i128s(v: &Value) -> Result<i128> {
+pub(crate) fn i128s(v: &Value) -> Result<i128> {
     v.as_str()
         .context("expected string")?
         .parse()
         .context("bad integer")
 }
-fn u128s(v: &Value) -> Result<u128> {
+pub(crate) fn u128s(v: &Value) -> Result<u128> {
     v.as_str()
         .context("expected string")?
         .parse()
         .context("bad integer")
 }
-fn u64n(v: &Value) -> Result<u64> {
+pub(crate) fn u64n(v: &Value) -> Result<u64> {
     v.as_u64().context("expected integer")
 }
 
@@ -227,10 +227,10 @@ pub fn state_from_json(v: &Value) -> Result<WalletState> {
     })
 }
 
-struct Decimals(HashMap<Address, Option<u8>>);
+pub(crate) struct Decimals(HashMap<Address, Option<u8>>);
 
 impl Decimals {
-    async fn load(db: &impl GenericClient) -> Result<Self> {
+    pub(crate) async fn load(db: &impl GenericClient) -> Result<Self> {
         let rows = db
             .query("SELECT address, decimals FROM tokens", &[])
             .await?;
@@ -245,9 +245,11 @@ impl Decimals {
     }
 }
 
-const FILL_COLS: &str = "f.block, f.tx_index, f.log_index, f.wallet, f.venue, f.sold_token, \
+pub(crate) const FILL_COLS: &str =
+    "f.block, f.tx_index, f.log_index, f.wallet, f.venue, f.sold_token, \
      f.sold_amount::text, f.bought_token, f.bought_amount::text, b.timestamp";
-const TRANSFER_COLS: &str = "t.block, t.tx_index, t.log_index, t.wallet, t.token, t.amount::text, \
+pub(crate) const TRANSFER_COLS: &str =
+    "t.block, t.tx_index, t.log_index, t.wallet, t.token, t.amount::text, \
      t.direction, b.timestamp";
 
 fn key(r: &Row) -> EventKey {
@@ -259,7 +261,7 @@ fn key(r: &Row) -> EventKey {
 }
 
 /// `(wallet, fill)` or None if a token's decimals are unknown.
-fn fill_row(r: &Row, dec: &Decimals) -> Result<Option<(Address, Fill)>> {
+pub(crate) fn fill_row(r: &Row, dec: &Decimals) -> Result<Option<(Address, Fill)>> {
     let sold_token = addr(r.get(5))?;
     let bought_token = addr(r.get(7))?;
     let (Some(sold_amount), Some(bought_amount)) = (
@@ -282,7 +284,7 @@ fn fill_row(r: &Row, dec: &Decimals) -> Result<Option<(Address, Fill)>> {
     )))
 }
 
-fn transfer_row(r: &Row, dec: &Decimals) -> Result<Option<(Address, Transfer)>> {
+pub(crate) fn transfer_row(r: &Row, dec: &Decimals) -> Result<Option<(Address, Transfer)>> {
     let token = addr(r.get(4))?;
     let Some(amount) = amount(r.get::<_, &str>(5), dec.get(&token)) else {
         return Ok(None);
@@ -691,8 +693,8 @@ pub async fn run_epoch(
     .await?;
     let ins = tx
         .prepare(
-            "INSERT INTO epoch_summaries (epoch, wallet, leaf, proof, summary, events_leaf, events_proof)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            "INSERT INTO epoch_summaries (epoch, wallet, leaf, proof, summary, events_leaf, events_proof, state)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
         .await?;
     for (s, ev) in &results {
@@ -707,6 +709,7 @@ pub async fn run_epoch(
                 &summary_json(s),
                 &ev.as_slice(),
                 &path(ev)?,
+                &state_json(&states[&s.wallet]),
             ],
         )
         .await?;
