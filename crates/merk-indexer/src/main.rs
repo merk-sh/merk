@@ -4,6 +4,7 @@ mod db;
 mod decode;
 mod ingest;
 mod rpc;
+mod score;
 
 use std::time::{Duration, Instant};
 
@@ -61,6 +62,18 @@ enum Cmd {
         #[arg(long, env = "MERK_CONFIRMATIONS", default_value_t = 12)]
         confirmations: u64,
     },
+    /// Score an epoch from indexed data and store its records and root.
+    Score {
+        /// Defaults to the next epoch.
+        #[arg(long)]
+        epoch: Option<u64>,
+        /// Defaults to the previous epoch's to_block + 1.
+        #[arg(long)]
+        from: Option<u64>,
+        /// Defaults to the indexer cursor.
+        #[arg(long)]
+        to: Option<u64>,
+    },
     /// Resume from the cursor and follow the head.
     Tail {
         #[arg(long, env = "MERK_CONFIRMATIONS", default_value_t = 12)]
@@ -81,7 +94,7 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     let rpc = Rpc::new(&cli.rpc_url)?;
 
-    if !matches!(cli.cmd, Cmd::Migrate) {
+    if !matches!(cli.cmd, Cmd::Migrate | Cmd::Score { .. }) {
         let chain_id = rpc.chain_id().await?;
         if chain_id != cli.chain_id {
             bail!("RPC chain id {chain_id} != expected {}", cli.chain_id);
@@ -92,6 +105,19 @@ async fn main() -> Result<()> {
         Cmd::CheckRpc => check_rpc(&rpc, cli.chunk).await,
         Cmd::Migrate => db::migrate(&db::connect(&cli.database_url).await?).await,
         Cmd::Peek { blocks } => peek(&rpc, blocks).await,
+        Cmd::Score { epoch, from, to } => {
+            let mut db = db::connect(&cli.database_url).await?;
+            let to = match to {
+                Some(t) => t,
+                None => db::cursor(&db)
+                    .await?
+                    .ok_or_else(|| anyhow::anyhow!("nothing indexed yet"))?,
+            };
+            let out = score::run_epoch(&mut db, &score::ChainInputs::robinhood(), epoch, from, to)
+                .await?;
+            print_epoch(&out);
+            Ok(())
+        }
         Cmd::Backfill {
             from,
             to,
@@ -117,6 +143,44 @@ async fn main() -> Result<()> {
                 .tail(confirmations, Duration::from_secs(poll_secs))
                 .await
         }
+    }
+}
+
+fn print_epoch(out: &score::EpochOutput) {
+    use merk_core::{flags, SCALE};
+    let usd = |v: i128| format!("{:.2}", v as f64 / SCALE as f64);
+    println!(
+        "epoch {}  root 0x{}  wallets {}  price points {}  skipped events {}",
+        out.epoch,
+        hex::encode(out.root),
+        out.records.len(),
+        out.price_points,
+        out.skipped_events
+    );
+    let clean = out
+        .records
+        .iter()
+        .filter(|r| r.flags & (flags::PARTIAL | flags::INVENTORY_DEFICIT) == 0)
+        .count();
+    println!("unflagged records {clean}");
+    let mut top: Vec<_> = out.records.iter().collect();
+    top.sort_by_key(|r| std::cmp::Reverse(r.realized_pnl));
+    println!(
+        "{:<44} {:>12} {:>12} {:>12} {:>7} {:>6} {:>5}",
+        "wallet", "realized $", "unreal. $", "volume $", "dd", "w/l", "flags"
+    );
+    for r in top.iter().take(10) {
+        println!(
+            "{:<44} {:>12} {:>12} {:>12} {:>7} {:>6} {:>5}",
+            r.wallet.to_string(),
+            usd(r.realized_pnl),
+            usd(r.unrealized_pnl),
+            usd(r.volume_usd as i128),
+            r.max_drawdown_bps
+                .map_or("-".into(), |b| format!("{:.1}%", b as f64 / 100.0)),
+            format!("{}/{}", r.wins, r.losses),
+            r.flags
+        );
     }
 }
 

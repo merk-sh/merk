@@ -65,6 +65,7 @@ The indexer needs an archive-capable RPC endpoint and a Postgres database:
 cp .env.example .env   # set MERK_RPC_URL and DATABASE_URL
 cargo run -p merk-indexer -- migrate
 cargo run -p merk-indexer -- backfill --from 0
+cargo run -p merk-indexer -- score        # records + Merkle root for the next epoch
 ```
 
 ## Principles
