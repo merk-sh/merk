@@ -29,3 +29,6 @@ jobs:
       - name: build guest
         working-directory: crates/merk-program/guest
         run: cargo prove build
+      - name: execute guest on a real mainnet input
+        working-directory: crates/merk-program/host
+        run: cargo run --release -- ../fixtures/transition.json
