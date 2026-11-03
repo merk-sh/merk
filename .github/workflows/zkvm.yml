@@ -29,6 +29,8 @@ jobs:
       - name: build guest
         working-directory: crates/merk-program/guest
         run: cargo prove build
+      - name: install protoc (needed by sp1-sdk)
+        run: sudo apt-get update -q && sudo apt-get install -y -q protobuf-compiler
       - name: execute guest on a real mainnet input
         working-directory: crates/merk-program/host
         run: cargo run --release -- ../fixtures/transition.json
