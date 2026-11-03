@@ -58,10 +58,14 @@ Any record can then be proven against an on-chain root with a Merkle path.
 Missed commitments are credibility events: the root job runs under a
 dead-man's-switch monitor.
 
-## 3. Serve (`mcp/`, API)
+## 3. Serve (`api/`, `mcp/`)
 
-- **REST API:** records, leaderboards, proofs.
-- **MCP server:** `get_record`, `prove_claim`, `verify_claim`.
+- **REST API (`api/`):** records with Merkle proofs, roots, leaderboards.
+  Proofs are computed once by `merk-core` at scoring time and stored, so
+  there is one authoritative tree implementation.
+- **MCP server:** `get_record`, `prove_claim`, `verify_claim`. The tools are
+  transport-independent: the stdio package calls the REST API, and a hosted
+  endpoint can mount the same tools in the API process.
 
 Any frontend (leaderboard, explorer views) is a client of the API and lives
 outside this repository. Every number it shows should link to the

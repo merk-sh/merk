@@ -43,6 +43,7 @@ spec is the source of truth; the code is one implementation of it.
 | [`crates/merk-core/`](crates/merk-core/) | Deterministic scoring + Merkle commitments. No I/O, so it can run unchanged inside a zkVM | Rust |
 | [`crates/merk-indexer/`](crates/merk-indexer/) | RPC ingestion, event decoding, Postgres persistence | Rust |
 | [`contracts/`](contracts/) | On-chain root commitment (verifier + staking later) | Solidity / Foundry |
+| [`api/`](api/) | REST API: records with proofs, roots, leaderboards | TypeScript |
 | [`mcp/`](mcp/) | MCP server: `get_record`, `prove_claim`, `verify_claim` | TypeScript |
 | [`docs/`](docs/) | Architecture and trust model | Markdown |
 
@@ -55,8 +56,9 @@ cargo test --workspace
 # Contracts
 cd contracts && forge test
 
-# MCP server
+# MCP server, then the API (which reuses its record and proof code)
 cd mcp && npm install && npm run build
+cd ../api && npm install && npm test
 ```
 
 The indexer needs an archive-capable RPC endpoint and a Postgres database:
