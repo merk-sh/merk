@@ -10,7 +10,8 @@
   },
   "type": "module",
   "bin": {
-    "merk-mcp": "dist/index.js"
+    "merk-mcp": "dist/index.js",
+    "merk": "dist/index.js"
   },
   "main": "dist/lib.js",
   "types": "dist/lib.d.ts",
@@ -36,5 +37,8 @@
     "@types/node": "^22.0.0",
     "typescript": "^5.9.0",
     "vitest": "^5.1.0"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
