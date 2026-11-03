@@ -17,12 +17,14 @@
 
 pub mod epoch;
 pub mod fixed;
+pub mod inputs;
 pub mod ledger;
 pub mod merkle;
 pub mod prices;
 pub mod types;
 
 pub use epoch::{advance, fold_window, EpochParams, EpochSummary, WalletState, WindowStats};
+pub use inputs::{replay, EpochHeader, ReplayError};
 pub use ledger::Ledger;
 pub use prices::PriceBook;
 pub use types::*;

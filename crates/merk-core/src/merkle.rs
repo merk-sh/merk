@@ -7,7 +7,6 @@
 use tiny_keccak::{Hasher, Keccak};
 
 use crate::epoch::EpochSummary;
-use crate::types::{CorporateAction, PricePoint};
 
 /// A 32-byte hash.
 pub type Hash = [u8; 32];
@@ -18,14 +17,18 @@ pub const EMPTY_ROOT: Hash = [0u8; 32];
 const LEAF_PREFIX: u8 = 0x00;
 const NODE_PREFIX: u8 = 0x01;
 
-/// Leaf type tags.
+/// Leaf type tags (spec §9.1). `0x04` is the state-hash domain, not a leaf.
 pub mod leaf_type {
     /// An [`EpochSummary`](crate::EpochSummary).
     pub const SUMMARY: u8 = 0x01;
-    /// A [`PricePoint`](crate::PricePoint).
-    pub const PRICE: u8 = 0x02;
-    /// A [`CorporateAction`](crate::CorporateAction).
-    pub const CORPORATE_ACTION: u8 = 0x03;
+    /// The epoch's complete price set.
+    pub const PRICE_SET: u8 = 0x02;
+    /// The complete corporate-action set.
+    pub const ACTION_SET: u8 = 0x03;
+    /// One wallet's events for one epoch.
+    pub const EVENTS: u8 = 0x05;
+    /// The epoch header.
+    pub const HEADER: u8 = 0x06;
 }
 
 /// Sentinel for an absent optional `u64` in leaf encoding.
@@ -76,27 +79,6 @@ pub fn encode_summary(s: &EpochSummary) -> Vec<u8> {
 /// Leaf hash of an epoch summary.
 pub fn summary_leaf(s: &EpochSummary) -> Hash {
     keccak(&[&[LEAF_PREFIX, leaf_type::SUMMARY], &encode_summary(s)])
-}
-
-/// Leaf hash of a corporate action.
-pub fn corporate_action_leaf(a: &CorporateAction) -> Hash {
-    keccak(&[
-        &[LEAF_PREFIX, leaf_type::CORPORATE_ACTION],
-        &a.token.0,
-        &a.block.to_be_bytes(),
-        &a.numerator.to_be_bytes(),
-        &a.denominator.to_be_bytes(),
-    ])
-}
-
-/// Leaf hash of a price point.
-pub fn price_leaf(p: &PricePoint) -> Hash {
-    keccak(&[
-        &[LEAF_PREFIX, leaf_type::PRICE],
-        &p.token.0,
-        &p.timestamp.to_be_bytes(),
-        &p.price.to_be_bytes(),
-    ])
 }
 
 /// Hash two sibling nodes (order-independent).

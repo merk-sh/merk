@@ -49,15 +49,11 @@ describe("cross-implementation vectors (Rust ↔ TypeScript)", () => {
   });
 
   it("merkle proof matches merk-core", () => {
-    const root = "0xc5b5f2848534423e7700e44cd0315319fdfaa0cfb3c7f254ac43f4edd1940e2e";
-    const leaf = "0x96fa880865e50094c64797d97cd30f7947e78edf56a134ee9323181ccb3ff6b0";
-    const proof = [
-      "0x8008212b0150eea74b49e41cb237affdd37af0c1aef3fb72b584b0f68de1be40",
-      "0x54c05f25d171e41a7e58c1d73527204d3bc639870b95d17d77aba71cac9249af",
-      "0xfe1fde2dfe294ab520adac2715445cc5860200a13e0ce717bd36320cbc734d87",
-    ];
+    const root = "0xa670aa0be7f67085950a80fab1e1a75a0b92a8e48c9ed90911a4ac18ba632350";
+    const leaf = "0x8b1ee1fe558a710f2082c69143e46b930ca5b3307f4ef06163c48fb327111f2d";
+    const proof = ["0x7e4c8b04744c33a7fb429925d6570391622611dca75ff372c090d069568f2946"];
     expect(verifyProof(root, leaf, proof)).toBe(true);
-    expect(verifyProof(root, leaf, proof.slice(1))).toBe(false);
+    expect(verifyProof(root, leaf, [])).toBe(false);
   });
 });
 

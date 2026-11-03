@@ -3,7 +3,8 @@
 //!
 //! `cargo run -p merk-core --example test_vector`
 
-use merk_core::merkle::{price_leaf, verify, Tree};
+use merk_core::inputs::price_set_leaf;
+use merk_core::merkle::{verify, Tree};
 use merk_core::{Address, PricePoint, SCALE};
 
 fn hex(h: &[u8]) -> String {
@@ -13,11 +14,11 @@ fn hex(h: &[u8]) -> String {
 fn main() {
     let leaves: Vec<_> = (1u8..=5)
         .map(|i| {
-            price_leaf(&PricePoint {
+            price_set_leaf(&[PricePoint {
                 token: Address([i; 20]),
                 timestamp: 1_700_000_000 + i as u64,
                 price: i as u128 * SCALE,
-            })
+            }])
         })
         .collect();
     let tree = Tree::new(leaves.clone());

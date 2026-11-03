@@ -10,27 +10,26 @@ contract RootCommitmentTest is Test {
     address committer = makeAddr("committer");
 
     // Vector from `cargo run -p merk-core --example test_vector`.
-    bytes32 constant ROOT = 0xc5b5f2848534423e7700e44cd0315319fdfaa0cfb3c7f254ac43f4edd1940e2e;
-    bytes32 constant LEAF = 0x96fa880865e50094c64797d97cd30f7947e78edf56a134ee9323181ccb3ff6b0;
+    bytes32 constant ROOT = 0xa670aa0be7f67085950a80fab1e1a75a0b92a8e48c9ed90911a4ac18ba632350;
+    bytes32 constant LEAF = 0x8b1ee1fe558a710f2082c69143e46b930ca5b3307f4ef06163c48fb327111f2d;
 
     function setUp() public {
         c = new RootCommitment(owner, committer);
     }
 
     function _proof() internal pure returns (bytes32[] memory p) {
-        p = new bytes32[](3);
-        p[0] = 0x8008212b0150eea74b49e41cb237affdd37af0c1aef3fb72b584b0f68de1be40;
-        p[1] = 0x54c05f25d171e41a7e58c1d73527204d3bc639870b95d17d77aba71cac9249af;
-        p[2] = 0xfe1fde2dfe294ab520adac2715445cc5860200a13e0ce717bd36320cbc734d87;
+        p = new bytes32[](1);
+        p[0] = 0x7e4c8b04744c33a7fb429925d6570391622611dca75ff372c090d069568f2946;
     }
 
     // ---------------------------------------------------------- cross-language
 
     function test_PriceLeafMatchesRust() public pure {
-        // price_leaf(token = 0x0303…03, timestamp = 1_700_000_003, price = 3e18)
+        // price_set_leaf([{ token = 0x0303…03, timestamp = 1_700_000_003, price = 3e18 }])
         address token = address(bytes20(hex"0303030303030303030303030303030303030303"));
-        bytes32 leaf =
-            keccak256(abi.encodePacked(bytes1(0x00), bytes1(0x02), token, uint64(1_700_000_003), uint128(3e18)));
+        bytes32 leaf = keccak256(
+            abi.encodePacked(bytes1(0x00), bytes1(0x02), uint32(1), token, uint64(1_700_000_003), uint128(3e18))
+        );
         assertEq(leaf, LEAF);
     }
 
@@ -44,7 +43,7 @@ contract RootCommitmentTest is Test {
         assertTrue(c.verify(0, LEAF, _proof()));
 
         bytes32[] memory bad = _proof();
-        bad[1] = bytes32(uint256(bad[1]) ^ 1);
+        bad[0] = bytes32(uint256(bad[0]) ^ 1);
         assertFalse(c.verify(0, LEAF, bad));
         assertFalse(c.verify(1, LEAF, _proof()));
     }
