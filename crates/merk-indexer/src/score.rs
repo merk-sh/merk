@@ -8,12 +8,16 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use anyhow::{bail, ensure, Context, Result};
+use merk_core::inputs::{
+    action_set_leaf, canonical_actions, canonical_events, canonical_prices, events_leaf,
+    header_leaf, price_book, price_set_leaf,
+};
 use merk_core::ledger::Position;
-use merk_core::merkle::{corporate_action_leaf, price_leaf, summary_leaf, Tree};
+use merk_core::merkle::{summary_leaf, Tree};
 use merk_core::prices::{derive_from_fills, PRICE_WINDOW};
 use merk_core::{
-    advance, fixed::normalize, Address, CorporateAction, Direction, EpochParams, EpochSummary,
-    Event, EventKey, Fill, Ledger, PriceBook, PricePoint, Transfer, WalletState, SPEC_VERSION,
+    fixed::normalize, replay, Address, CorporateAction, Direction, EpochHeader, EpochSummary,
+    Event, EventKey, Fill, Ledger, PricePoint, Transfer, WalletState, SPEC_VERSION,
 };
 use ruint::aliases::U256;
 use serde_json::{json, Value};
@@ -113,6 +117,41 @@ pub fn summary_json(s: &EpochSummary) -> Value {
         "flags": s.flags,
         "state_hash": format!("0x{}", hex::encode(s.state_hash)),
     })
+}
+
+/// JSON form of an epoch header.
+pub fn header_json(h: &EpochHeader) -> Value {
+    json!({
+        "spec_version": h.spec_version,
+        "chain_id": h.chain_id,
+        "epoch": h.epoch,
+        "from_block": h.from_block,
+        "to_block": h.to_block,
+        "start_ts": h.start_ts,
+        "end_ts": h.end_ts,
+        "quote": h.quote.iter().map(|a| a.to_string()).collect::<Vec<_>>(),
+        "bridges": h.bridges.iter().map(|a| a.to_string()).collect::<Vec<_>>(),
+    })
+}
+
+/// JSON form of a committed price set: `[token, timestamp, price]` rows.
+pub fn prices_json(points: &[PricePoint]) -> Value {
+    Value::Array(
+        points
+            .iter()
+            .map(|p| json!([p.token.to_string(), p.timestamp, p.price.to_string()]))
+            .collect(),
+    )
+}
+
+/// JSON form of a committed action set: `[token, block, numerator, denominator]` rows.
+pub fn actions_json(actions: &[CorporateAction]) -> Value {
+    Value::Array(
+        actions
+            .iter()
+            .map(|a| json!([a.token.to_string(), a.block, a.numerator, a.denominator]))
+            .collect(),
+    )
 }
 
 /// Persisted form of carried state.
@@ -272,6 +311,7 @@ pub async fn run_epoch(
     inputs: &ChainInputs,
     epoch_seconds: u64,
     genesis_ts: Option<u64>,
+    allow_partial_history: bool,
 ) -> Result<EpochOutput> {
     ensure!(epoch_seconds > 0, "epoch_seconds must be positive");
     let quote: BTreeSet<Address> = [inputs.quote].into();
@@ -334,6 +374,21 @@ pub async fn run_epoch(
         "empty block range for epoch {epoch}"
     );
     let (from_i, to_i) = (from_block as i64, to_block as i64);
+
+    // New wallets' pre-history (spec §5.3) is only correct if history is
+    // indexed contiguously from the chain's first block through this epoch.
+    if !allow_partial_history {
+        match crate::db::indexed_range_containing(&*db, to_block).await? {
+            Some((lo, _)) if lo <= 1 => {}
+            Some((lo, _)) => bail!(
+                "history is indexed only from block {lo}; backfill from block 0 before scoring \
+                 (or pass --allow-partial-history for development)"
+            ),
+            None => bail!(
+                "epoch {epoch} is not fully indexed yet (block {to_block} not in an indexed range)"
+            ),
+        }
+    }
 
     let dec = Decimals::load(db).await?;
     let mut skipped = 0usize;
@@ -440,7 +495,31 @@ pub async fn run_epoch(
         .values()
         .flat_map(|s| s.ledger.positions().map(|(t, _)| *t).collect::<Vec<_>>())
         .collect();
-    let mut book_points: Vec<PricePoint> = derived.points().filter(|p| p.timestamp > 0).collect();
+    // This epoch derives only points inside its own time range; earlier
+    // points are taken exactly as earlier epochs committed them.
+    let own: Vec<PricePoint> = derived
+        .points()
+        .filter(|p| p.timestamp >= start_ts && p.timestamp < end_ts)
+        .collect();
+    let mut book_points = own.clone();
+    // Committed points from the trailing lookup window (spec §3 lookup rule).
+    for r in db
+        .query(
+            "SELECT token, timestamp, price::text FROM price_points
+             WHERE timestamp >= $1 AND timestamp < $2",
+            &[
+                &((start_ts.saturating_sub(merk_core::prices::MAX_PRICE_AGE)) as i64),
+                &(start_ts as i64),
+            ],
+        )
+        .await?
+    {
+        book_points.push(PricePoint {
+            token: addr(r.get(0))?,
+            timestamp: r.get::<_, i64>(1) as u64,
+            price: r.get::<_, &str>(2).parse()?,
+        });
+    }
     let held_v: Vec<Vec<u8>> = held.iter().map(|a| a.0.to_vec()).collect();
     for r in db
         .query(
@@ -458,8 +537,8 @@ pub async fn run_epoch(
         });
     }
 
-    // ---- new wallets: apply pre-history transfers (spec §5.3) --------------
-    let mut prehistory: BTreeMap<Address, Vec<Transfer>> = BTreeMap::new();
+    // ---- new wallets: pre-history transfers (spec §5.3) --------------------
+    let mut prehistory: BTreeMap<Address, Vec<Event>> = BTreeMap::new();
     if !new_wallets.is_empty() {
         let nw: Vec<Vec<u8>> = new_wallets.iter().map(|a| a.0.to_vec()).collect();
         for r in db
@@ -473,14 +552,18 @@ pub async fn run_epoch(
             .await?
         {
             match transfer_row(&r, &dec)? {
-                Some((w, t)) => prehistory.entry(w).or_default().push(t),
+                Some((w, t)) => prehistory.entry(w).or_default().push(Event::Transfer(t)),
                 None => skipped += 1,
             }
         }
+        // Prices for pre-history transfers become committed inputs too.
         let tokens: Vec<Vec<u8>> = prehistory
             .values()
             .flatten()
-            .map(|t| t.token.0.to_vec())
+            .filter_map(|e| match e {
+                Event::Transfer(t) => Some(t.token.0.to_vec()),
+                Event::Fill(_) => None,
+            })
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
@@ -501,10 +584,12 @@ pub async fn run_epoch(
             }
         }
     }
-    let book = PriceBook::new(book_points).with_fixed(inputs.quote, merk_core::SCALE);
 
-    let actions: Vec<CorporateAction> = db
-        .query("SELECT token, block, numerator, denominator FROM corporate_actions ORDER BY block, token", &[])
+    let actions = canonical_actions(
+        db.query(
+            "SELECT token, block, numerator, denominator FROM corporate_actions",
+            &[],
+        )
         .await?
         .iter()
         .map(|r| {
@@ -515,70 +600,62 @@ pub async fn run_epoch(
                 denominator: r.get::<_, i64>(3) as u64,
             })
         })
-        .collect::<Result<_>>()?;
+        .collect::<Result<_>>()?,
+    );
 
-    // ---- advance every wallet ---------------------------------------------
+    // ---- committed inputs (spec §9.1) --------------------------------------
+    let header = EpochHeader {
+        spec_version: SPEC_VERSION,
+        chain_id: inputs.chain_id,
+        epoch,
+        from_block,
+        to_block,
+        start_ts,
+        end_ts,
+        quote: vec![inputs.quote],
+        bridges: inputs.bridges.clone(),
+    };
+    let price_set = canonical_prices(book_points);
+    // The book is rebuilt from exactly the committed set, as a verifier would.
+    let book = price_book(&header, &price_set);
+
+    // ---- replay every wallet -----------------------------------------------
     for w in &new_wallets {
-        let mut s = WalletState::default();
-        let mut pre = prehistory.remove(w).unwrap_or_default();
-        pre.sort_by_key(|t| t.key);
-        let mut ai = 0;
-        for t in &pre {
-            while ai < actions.len() && actions[ai].block <= t.key.block {
-                s.ledger.split(
-                    actions[ai].token,
-                    actions[ai].numerator,
-                    actions[ai].denominator,
-                );
-                ai += 1;
-            }
-            match t.direction {
-                Direction::In => {
-                    let cost = book
-                        .price_at(&t.token, t.timestamp)
-                        .and_then(|p| merk_core::fixed::value(t.amount, p));
-                    s.ledger.transfer_in(t.token, t.amount, cost);
-                }
-                Direction::Out => s.ledger.transfer_out(t.token, t.amount),
-            }
-            if s.first_block == 0 {
-                s.first_block = t.key.block;
-            }
-            s.last_block = t.key.block;
-        }
-        for a in actions.iter().skip(ai).filter(|a| a.block < from_block) {
-            s.ledger.split(a.token, a.numerator, a.denominator);
-        }
-        s.through_block = from_block - 1;
-        states.insert(*w, s);
+        states.insert(*w, WalletState::default());
     }
-
-    let mut summaries = Vec::new();
+    let mut results: Vec<(EpochSummary, [u8; 32])> = Vec::new();
     for (wallet, state) in states.iter_mut() {
-        let events = epoch_events.remove(wallet).unwrap_or_default();
-        let p = EpochParams {
-            chain_id: inputs.chain_id,
-            wallet: *wallet,
-            epoch,
-            to_block,
-            close_timestamp: close_ts,
-            quote: quote.clone(),
-        };
-        if let Some(s) = advance(state, &p, &events, &book, &actions) {
-            summaries.push(s);
+        let mut events = epoch_events.remove(wallet).unwrap_or_default();
+        let is_new = new_wallets.binary_search(wallet).is_ok();
+        if is_new {
+            events.extend(prehistory.remove(wallet).unwrap_or_default());
+        }
+        let events = canonical_events(events);
+        let prior = (!is_new).then(|| state.clone());
+        let (next, summary) = replay(prior, &header, *wallet, &events, &book, &actions)
+            .map_err(|e| anyhow::anyhow!("replay {wallet}: {e:?}"))?;
+        if let Some(s) = summary {
+            results.push((s, events_leaf(wallet, epoch, &events)));
+            *state = next;
         }
     }
 
     // ---- commit ------------------------------------------------------------
-    let price_inputs: Vec<PricePoint> = book.points().collect();
-    let leaves: Vec<[u8; 32]> = summaries
-        .iter()
-        .map(summary_leaf)
-        .chain(price_inputs.iter().map(price_leaf))
-        .chain(actions.iter().map(corporate_action_leaf))
+    let header_l = header_leaf(&header);
+    let prices_l = price_set_leaf(&price_set);
+    let actions_l = action_set_leaf(&actions);
+    let leaves: Vec<[u8; 32]> = [header_l, prices_l, actions_l]
+        .into_iter()
+        .chain(results.iter().flat_map(|(s, ev)| [summary_leaf(s), *ev]))
         .collect();
     let tree = Tree::new(leaves);
     let root = tree.root();
+    let path = |leaf: &[u8; 32]| -> Result<Vec<u8>> {
+        Ok(tree
+            .proof(leaf)
+            .context("leaf missing from its own tree")?
+            .concat())
+    };
 
     let tx = db.transaction().await?;
     tx.execute(
@@ -598,23 +675,38 @@ pub async fn run_epoch(
     )
     .await
     .context("insert root")?;
+    tx.execute(
+        "INSERT INTO epoch_inputs (epoch, header, header_proof, prices, prices_proof, actions, actions_proof)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        &[
+            &(epoch as i64),
+            &header_json(&header),
+            &path(&header_l)?,
+            &prices_json(&price_set),
+            &path(&prices_l)?,
+            &actions_json(&actions),
+            &path(&actions_l)?,
+        ],
+    )
+    .await?;
     let ins = tx
-        .prepare("INSERT INTO epoch_summaries (epoch, wallet, leaf, proof, summary) VALUES ($1, $2, $3, $4, $5)")
+        .prepare(
+            "INSERT INTO epoch_summaries (epoch, wallet, leaf, proof, summary, events_leaf, events_proof)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        )
         .await?;
-    for s in &summaries {
+    for (s, ev) in &results {
         let leaf = summary_leaf(s);
-        let proof = tree
-            .proof(&leaf)
-            .context("summary missing from its own tree")?
-            .concat();
         tx.execute(
             &ins,
             &[
                 &(epoch as i64),
                 &s.wallet.0.as_slice(),
                 &leaf.as_slice(),
-                &proof,
+                &path(&leaf)?,
                 &summary_json(s),
+                &ev.as_slice(),
+                &path(ev)?,
             ],
         )
         .await?;
@@ -626,12 +718,13 @@ pub async fn run_epoch(
                  exposed = EXCLUDED.exposed, state = EXCLUDED.state",
         )
         .await?;
-    for (wallet, state) in &states {
+    for (s, _) in &results {
+        let state = &states[&s.wallet];
         let exposed = state.ledger.is_exposed(&book, &quote, close_ts);
         tx.execute(
             &ins,
             &[
-                &wallet.0.as_slice(),
+                &s.wallet.0.as_slice(),
                 &state.last_epoch.map(|e| e as i64),
                 &exposed,
                 &state_json(state),
@@ -645,7 +738,7 @@ pub async fn run_epoch(
              ON CONFLICT DO NOTHING",
         )
         .await?;
-    for p in derived.points().filter(|p| p.timestamp > 0) {
+    for p in &own {
         tx.execute(
             &ins,
             &[
@@ -658,6 +751,7 @@ pub async fn run_epoch(
     }
     tx.commit().await?;
 
+    let summaries: Vec<EpochSummary> = results.into_iter().map(|(s, _)| s).collect();
     Ok(EpochOutput {
         epoch,
         root,
@@ -666,7 +760,7 @@ pub async fn run_epoch(
         start_ts,
         summaries,
         new_wallets: new_wallets.len(),
-        price_points: price_inputs.len(),
+        price_points: price_set.len(),
         skipped_events: skipped,
     })
 }

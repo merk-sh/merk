@@ -144,6 +144,7 @@ impl<'a> Ingest<'a> {
         }
         db::insert_decoded(&tx, &decoded).await?;
         db::set_cursor(&tx, to).await?;
+        db::add_indexed_range(&tx, from, to).await?;
         tx.commit().await?;
 
         tracing::info!(

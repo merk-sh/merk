@@ -74,6 +74,10 @@ enum Cmd {
         /// after the earliest indexed block.
         #[arg(long)]
         genesis_ts: Option<u64>,
+        /// Score even if history is not indexed from the chain's first block.
+        /// Records of wallets with earlier activity will be incomplete.
+        #[arg(long)]
+        allow_partial_history: bool,
     },
     /// Resume from the cursor and follow the head.
     Tail {
@@ -110,11 +114,20 @@ async fn main() -> Result<()> {
             all,
             epoch_seconds,
             genesis_ts,
+            allow_partial_history,
         } => {
             let mut db = db::connect(&cli.database_url).await?;
             let inputs = score::ChainInputs::robinhood();
             loop {
-                match score::run_epoch(&mut db, &inputs, epoch_seconds, genesis_ts).await {
+                match score::run_epoch(
+                    &mut db,
+                    &inputs,
+                    epoch_seconds,
+                    genesis_ts,
+                    allow_partial_history,
+                )
+                .await
+                {
                     Ok(out) => print_epoch(&out),
                     Err(e) if all && e.to_string().contains("not fully indexed") => break,
                     Err(e) => return Err(e),

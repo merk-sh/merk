@@ -11,6 +11,8 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (2, include_str!("../migrations/0002_proofs.sql")),
     (3, include_str!("../migrations/0003_epochs.sql")),
     (4, include_str!("../migrations/0004_pool_swaps.sql")),
+    (5, include_str!("../migrations/0005_inputs.sql")),
+    (6, include_str!("../migrations/0006_indexed_ranges.sql")),
 ];
 
 /// Cursor key: last block fully indexed.
@@ -79,6 +81,42 @@ pub async fn set_cursor(tx: &Transaction<'_>, block: u64) -> Result<()> {
     )
     .await?;
     Ok(())
+}
+
+/// Record `[from, to]` as indexed, merging with overlapping or adjacent ranges.
+pub async fn add_indexed_range(tx: &Transaction<'_>, from: u64, to: u64) -> Result<()> {
+    let (mut lo, mut hi) = (from as i64, to as i64);
+    let rows = tx
+        .query(
+            "DELETE FROM indexed_ranges WHERE from_block <= $2 + 1 AND to_block >= $1 - 1
+             RETURNING from_block, to_block",
+            &[&lo, &hi],
+        )
+        .await?;
+    for r in rows {
+        lo = lo.min(r.get(0));
+        hi = hi.max(r.get(1));
+    }
+    tx.execute(
+        "INSERT INTO indexed_ranges (from_block, to_block) VALUES ($1, $2)",
+        &[&lo, &hi],
+    )
+    .await?;
+    Ok(())
+}
+
+/// The contiguous indexed range containing `block`, if any.
+pub async fn indexed_range_containing(
+    db: &impl tokio_postgres::GenericClient,
+    block: u64,
+) -> Result<Option<(u64, u64)>> {
+    let row = db
+        .query_opt(
+            "SELECT from_block, to_block FROM indexed_ranges WHERE from_block <= $1 AND to_block >= $1",
+            &[&(block as i64)],
+        )
+        .await?;
+    Ok(row.map(|r| (r.get::<_, i64>(0) as u64, r.get::<_, i64>(1) as u64)))
 }
 
 pub async fn insert_block(
