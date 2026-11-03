@@ -1,8 +1,8 @@
-# MERK
+# Merk
 
 **Proof or it didn't happen.**
 
-MERK turns an on-chain trading history into verifiable claims (realized PnL,
+Merk turns an on-chain trading history into verifiable claims (realized PnL,
 max drawdown, win rate, volume, solvency) that any person, protocol, or agent
 can check in one call.
 
@@ -15,7 +15,7 @@ Target chain: **Robinhood Chain** (Arbitrum Orbit L2, chain ID `4663`).
 ## How it works
 
 ```
-  chain (RPC)                MERK                                consumers
+  chain (RPC)                Merk                                consumers
  ┌───────────┐   logs +   ┌──────────┐  positions  ┌─────────┐  records   ┌──────────┐
  │ blocks    │──receipts─▶│ indexer  │────────────▶│ scoring │──────────▶ │ API/MCP  │
  │ receipts  │            │ decoder  │             │ (core)  │            │          │
@@ -74,7 +74,7 @@ cargo run -p merk-indexer -- score        # records + Merkle root for the next e
   re-derive any number.
 - **Honest about trust.** Each stage states its assumptions plainly. We never
   claim trustlessness beyond what is built.
-- **Never moves money.** MERK reads and attests. No custody, no pools, no vaults.
+- **Never moves money.** Merk reads and attests. No custody, no pools, no vaults.
 
 ## License
 

@@ -2,7 +2,7 @@
 pragma solidity ^0.8.24;
 
 /// @title RootCommitment
-/// @notice Append-only log of MERK epoch roots (scoring spec §9).
+/// @notice Append-only log of Merk epoch roots (scoring spec §9).
 ///
 /// Each epoch commits a Merkle root over the canonical indexed history and the
 /// declared price inputs for a contiguous block range. Any record can be

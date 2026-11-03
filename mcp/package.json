@@ -1,7 +1,7 @@
 {
   "name": "@merk-sh/mcp",
   "version": "0.0.1",
-  "description": "MCP server for MERK: fetch, prove and verify on-chain trading performance claims.",
+  "description": "MCP server for Merk: fetch, prove and verify on-chain trading performance claims.",
   "license": "MIT",
   "repository": {
     "type": "git",

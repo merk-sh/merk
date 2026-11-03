@@ -1,4 +1,4 @@
--- MERK canonical history. Amounts are raw token units (NUMERIC(78,0) fits
+-- Merk canonical history. Amounts are raw token units (NUMERIC(78,0) fits
 -- uint256); normalization to 18 decimals happens in merk-core at scoring time.
 
 CREATE TABLE IF NOT EXISTS schema_migrations (

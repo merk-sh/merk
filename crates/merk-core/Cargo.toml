@@ -1,6 +1,6 @@
 [package]
 name = "merk-core"
-description = "Deterministic scoring and Merkle commitments for MERK records. No I/O; zkVM-compatible."
+description = "Deterministic scoring and Merkle commitments for Merk records. No I/O; zkVM-compatible."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

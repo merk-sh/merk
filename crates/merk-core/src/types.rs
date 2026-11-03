@@ -137,7 +137,7 @@ pub struct PricePoint {
 pub mod flags {
     /// At least one fill was unpriced.
     pub const PARTIAL: u32 = 1 << 0;
-    /// The wallet disposed of more than MERK saw it hold.
+    /// The wallet disposed of more than Merk saw it hold.
     pub const INVENTORY_DEFICIT: u32 = 1 << 1;
     /// Untracked proceeds exceed half of volume.
     pub const UNTRACKED_HEAVY: u32 = 1 << 2;

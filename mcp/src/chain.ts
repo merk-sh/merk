@@ -1,6 +1,6 @@
 /**
  * Read committed roots directly from the RootCommitment contract, so
- * verification does not depend on the MERK API.
+ * verification does not depend on the Merk API.
  */
 import { keccak_256 } from "@noble/hashes/sha3.js";
 

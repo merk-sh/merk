@@ -1,6 +1,6 @@
 # @merk-sh/mcp
 
-MCP server for MERK. Lets any agent fetch, prove and independently verify
+MCP server for Merk. Lets any agent fetch, prove and independently verify
 performance claims about Robinhood Chain wallets.
 
 ## Tools
@@ -48,7 +48,7 @@ says otherwise.
 ## Trust
 
 `verify_claim` checks that the record is committed in an on-chain root. At
-stage 0 the record itself is computed off-chain by MERK; see
+stage 0 the record itself is computed off-chain by Merk; see
 [docs/trust-model.md](../docs/trust-model.md).
 
 ## API contract

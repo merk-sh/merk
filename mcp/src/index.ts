@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * MERK MCP server (stdio).
+ * Merk MCP server (stdio).
  *
  * Tools:
  *   get_record   - a wallet's published performance record
@@ -26,7 +26,7 @@ const RPC_URL = process.env.MERK_RPC_URL;
 const COMMITMENT = process.env.MERK_COMMITMENT_ADDRESS;
 
 const TRUST_NOTE =
-  "Stage 0: records are computed off-chain by MERK and roots are posted by a single committer key. " +
+  "Stage 0: records are computed off-chain by Merk and roots are posted by a single committer key. " +
   "The Merkle proof shows the record is in the committed root; it does not yet prove the computation.";
 
 const api = new MerkApi(API_URL);
@@ -42,7 +42,7 @@ server.registerTool(
   {
     title: "Get performance record",
     description:
-      "Fetch a wallet's MERK performance record on Robinhood Chain: realized/unrealized PnL, " +
+      "Fetch a wallet's Merk performance record on Robinhood Chain: realized/unrealized PnL, " +
       "max drawdown, win rate, volume, activity and data-quality flags. USD values are " +
       "18-decimal fixed-point integer strings.",
     inputSchema: {

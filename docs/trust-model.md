@@ -7,7 +7,7 @@ than is built.
 
 | You trust | Why |
 |---|---|
-| MERK's operator key | Records are computed off-chain and signed by us |
+| Merk's operator key | Records are computed off-chain and signed by us |
 | The scoring spec semantics | Metric definitions are human judgment |
 | Robinhood Chain | Data is only as good as the chain |
 

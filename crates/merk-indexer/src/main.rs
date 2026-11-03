@@ -1,4 +1,4 @@
-//! `merk-indexer`: Robinhood Chain ingestion for MERK.
+//! `merk-indexer`: Robinhood Chain ingestion for Merk.
 
 mod db;
 mod decode;
@@ -43,7 +43,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Probe the RPC endpoint for the methods MERK depends on.
+    /// Probe the RPC endpoint for the methods Merk depends on.
     CheckRpc,
     /// Apply database migrations.
     Migrate,

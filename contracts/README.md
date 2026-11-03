@@ -1,6 +1,6 @@
 # contracts
 
-On-chain components of MERK. Foundry project.
+On-chain components of Merk. Foundry project.
 
 | Contract | Stage | Purpose |
 |---|---|---|

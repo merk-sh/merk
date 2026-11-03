@@ -1,4 +1,4 @@
-# MERK Scoring Spec v0 (draft)
+# Merk Scoring Spec v0 (draft)
 
 Status: **draft**. Not yet used for any committed root. Breaking changes are
 expected until v0 is frozen.
@@ -137,7 +137,7 @@ For a priced fill selling `q` of token `S` and buying `b` of token `B`:
 **Disposal of S.** Let `H = tracked_qty(S) + untracked_qty(S)`.
 
 - If `q > H`, the excess `q − H` is treated as untracked and the record is
-  flagged `INVENTORY_DEFICIT` (the wallet sold more than MERK saw it hold).
+  flagged `INVENTORY_DEFICIT` (the wallet sold more than Merk saw it hold).
 - Split the held part proportionally:
   `q_t = min(q, H) × tracked_qty ÷ H`, `q_u = q − q_t`.
 - `proceeds_t = fill_value × q_t ÷ q`
@@ -216,7 +216,7 @@ if `< 0`, and neither if `= 0`.
 | Bit | Flag | Meaning |
 |---|---|---|
 | 0 | `PARTIAL` | At least one fill was unpriced |
-| 1 | `INVENTORY_DEFICIT` | The wallet disposed of more than MERK saw it hold |
+| 1 | `INVENTORY_DEFICIT` | The wallet disposed of more than Merk saw it hold |
 | 2 | `UNTRACKED_HEAVY` | `untracked_proceeds > volume_usd ÷ 2` |
 
 Consumers SHOULD treat flagged records with caution. Flags are part of the

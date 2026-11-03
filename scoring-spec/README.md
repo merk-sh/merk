@@ -1,6 +1,6 @@
-# MERK Scoring Spec
+# Merk Scoring Spec
 
-The scoring spec defines every metric MERK publishes, precisely enough that
+The scoring spec defines every metric Merk publishes, precisely enough that
 anyone can recompute any record from chain data and the declared price inputs.
 
 **The spec is the source of truth.** `crates/merk-core` is a reference

@@ -1,5 +1,5 @@
 /**
- * Client for the MERK REST API.
+ * Client for the Merk REST API.
  *
  *   GET /v0/records/:wallet[?epoch=N]  → RecordWithProof
  *   GET /v0/roots/latest               → { epoch, root, from_block, to_block, spec_version }
@@ -22,7 +22,7 @@ export class MerkApi {
 
   private async get<T>(path: string, schema: z.ZodType<T>): Promise<T> {
     const res = await fetch(new URL(path, this.baseUrl), { headers: { accept: "application/json" } });
-    if (!res.ok) throw new Error(`MERK API ${res.status} for ${path}`);
+    if (!res.ok) throw new Error(`Merk API ${res.status} for ${path}`);
     return schema.parse(await res.json());
   }
 

@@ -1,6 +1,6 @@
 # Architecture
 
-MERK is a three-stage pipeline: **index → commit → serve**.
+Merk is a three-stage pipeline: **index → commit → serve**.
 
 ## 1. Index (`crates/merk-indexer`)
 

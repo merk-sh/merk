@@ -1,6 +1,6 @@
 //! # merk-core
 //!
-//! Reference implementation of the MERK scoring spec (`scoring-spec/v0`).
+//! Reference implementation of the Merk scoring spec (`scoring-spec/v0`).
 //!
 //! This crate is a pure function of its inputs: no networking, no clocks, no
 //! randomness, no floating point. That keeps scoring reproducible by anyone
