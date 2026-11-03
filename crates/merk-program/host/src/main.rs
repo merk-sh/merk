@@ -22,7 +22,7 @@ fn main() {
     let client = ProverClient::builder().light().build();
     let mut stdin = SP1Stdin::new();
     stdin.write(&input);
-    let (public_values, report) = client.execute(ELF, stdin).expect("guest execution failed");
+    let (public_values, report) = client.execute(ELF, stdin).run().expect("guest execution failed");
 
     assert_eq!(public_values.to_vec(), native, "zkVM public values differ from the native run");
     println!(

@@ -20,6 +20,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            crates/merk-program/host
+            crates/merk-program/guest
       - name: install SP1 toolchain
         run: |
           curl -L https://sp1up.succinct.xyz | bash
