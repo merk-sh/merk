@@ -66,3 +66,14 @@ jobs:
         working-directory: mcp
       - run: npm ci && npm run build && npm test
         working-directory: api
+
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f deploy/indexer.Dockerfile -t merk-indexer .
+      - run: docker build -f deploy/api.Dockerfile -t merk-api .
+      - name: smoke test
+        run: |
+          docker run --rm merk-indexer --help
+          docker run --rm merk-api node -e "import('/app/api/dist/server.js').then(() => console.log('api ok'))"

@@ -1,0 +1,7 @@
+target
+**/node_modules
+**/dist
+contracts/out
+contracts/cache
+.env
+.git

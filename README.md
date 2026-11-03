@@ -45,6 +45,7 @@ spec is the source of truth; the code is one implementation of it.
 | [`contracts/`](contracts/) | On-chain root commitment (verifier + staking later) | Solidity / Foundry |
 | [`api/`](api/) | REST API: records with proofs, roots, leaderboards | TypeScript |
 | [`mcp/`](mcp/) | MCP server: `get_record`, `prove_claim`, `verify_claim` | TypeScript |
+| [`deploy/`](deploy/) | Dockerfiles and compose stack | Docker |
 | [`docs/`](docs/) | Architecture and trust model | Markdown |
 
 ## Quick start

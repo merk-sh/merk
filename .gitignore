@@ -9,7 +9,7 @@ dist/
 # Foundry
 contracts/out/
 contracts/cache/
-contracts/broadcast/*/dry-run/
+contracts/broadcast/
 
 # Env / secrets
 .env
