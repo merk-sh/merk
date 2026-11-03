@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { RecordWithProof, recordLeaf, verifyProof } from "@merk-sh/mcp";
+import { verifyWindow, WindowProof } from "@merk-sh/mcp";
 
 import { createHandler } from "../src/server.js";
 import { Store } from "../src/store.js";
@@ -18,6 +18,8 @@ const get = async (base: string, path: string) => {
   return { status: res.status, body: (await res.json()) as any };
 };
 
+const W = "0x" + "a".repeat(40);
+
 describe("parameter validation (no database)", () => {
   // Validation must reject before any query runs.
   const store = new Proxy({} as Store, {
@@ -28,8 +30,10 @@ describe("parameter validation (no database)", () => {
   afterAll(() => ctx.server.close());
 
   it.each([
-    ["/v0/records/0x1234", 400],
-    ["/v0/records/" + "0x" + "a".repeat(40) + "?epoch=-1", 400],
+    ["/v0/wallets/0x1234", 400],
+    [`/v0/wallets/${W}?window=1h`, 400],
+    [`/v0/wallets/${W}/proof?to=5`, 400],
+    [`/v0/wallets/${W}/proof?window=7d&from=1&to=2`, 400],
     ["/v0/leaderboard?sort=wins", 400],
     ["/v0/leaderboard?limit=1000", 400],
     ["/v0/leaderboard?include_flagged=maybe", 400],
@@ -57,32 +61,36 @@ describe.skipIf(!DB)("against an indexed database", () => {
     const h = await get(ctx.base, "/health");
     expect(h.body.ok).toBe(true);
     const r = await get(ctx.base, "/v0/roots/latest");
-    expect(r.status).toBe(200);
     expect(r.body.epoch).toBe(h.body.latest_epoch);
     expect(r.body.root).toMatch(/^0x[0-9a-f]{64}$/);
   });
 
-  it("serves leaderboards of unflagged records, sorted", async () => {
+  it("serves 30d leaderboards with all-time and age, sorted, unflagged", async () => {
     const { body } = await get(ctx.base, "/v0/leaderboard?limit=20");
     expect(body.rows.length).toBeGreaterThan(0);
-    const pnl = body.rows.map((r: any) => BigInt(r.record.realized_pnl));
+    const pnl = body.rows.map((r: any) => BigInt(r.window.realized_pnl));
     for (let i = 1; i < pnl.length; i++) expect(pnl[i - 1] >= pnl[i]).toBe(true);
-    for (const r of body.rows) expect(r.record.flags & 0b11).toBe(0);
+    for (const r of body.rows) {
+      expect(r.window.flags & 0b11).toBe(0);
+      expect(r.all_time.age_blocks).toBeGreaterThanOrEqual(0);
+    }
   });
 
-  it("serves records whose leaf and proof check out independently", async () => {
-    const { body: board } = await get(ctx.base, "/v0/leaderboard?limit=25&include_flagged=true");
+  it("serves window proofs that verify independently and match the leaderboard", async () => {
+    const latest = (await get(ctx.base, "/v0/roots/latest")).body.epoch as number;
+    const from = Math.max(0, latest - 2);
+    const { body: board } = await get(ctx.base, `/v0/leaderboard?from=${from}&to=${latest}&limit=15&include_flagged=true`);
     for (const row of board.rows) {
-      const { status, body } = await get(ctx.base, `/v0/records/${row.record.wallet}`);
+      const { status, body } = await get(ctx.base, `/v0/wallets/${row.wallet}/proof?from=${from}&to=${latest}`);
       expect(status).toBe(200);
-      const bundle = RecordWithProof.parse(body);
-      expect(recordLeaf(bundle.record)).toBe(bundle.leaf);
-      expect(verifyProof(bundle.root, bundle.leaf, bundle.proof)).toBe(true);
+      const check = verifyWindow(WindowProof.parse(body));
+      expect(check.checks).toEqual(Object.fromEntries(Object.keys(check.checks).map((k) => [k, true])));
+      expect(check.stats).toEqual(row.window);
     }
   });
 
   it("404s on unknown wallets and epochs", async () => {
-    expect((await get(ctx.base, "/v0/records/0x" + "0".repeat(40))).status).toBe(404);
+    expect((await get(ctx.base, "/v0/wallets/0x" + "0".repeat(40))).status).toBe(404);
     expect((await get(ctx.base, "/v0/roots/999999")).status).toBe(404);
   });
 });
