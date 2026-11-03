@@ -1,40 +1,50 @@
 /**
- * WalletRecord, leaf encoding and Merkle verification.
- * Mirrors scoring-spec/v0 §8–§9 and crates/merk-core/src/merkle.rs byte for byte.
+ * Epoch summaries, leaf encoding, Merkle verification and window folding.
+ * Mirrors scoring-spec/v0 §6.5, §8–§9 and crates/merk-core (epoch.rs,
+ * merkle.rs) byte for byte.
  */
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { z } from "zod";
 
 const hex = (n: number) =>
   z.string().regex(new RegExp(`^0x[0-9a-fA-F]{${n * 2}}$`), `expected ${n}-byte hex`);
-const intString = z.string().regex(/^-?\d+$/, "expected integer string");
-const uintString = z.string().regex(/^\d+$/, "expected unsigned integer string");
+const int = z.string().regex(/^-?\d+$/, "expected integer string");
+const uint = z.string().regex(/^\d+$/, "expected unsigned integer string");
+const u64 = z.number().int().nonnegative();
 
 export const Address = hex(20);
 export const Hash = hex(32);
 
 /** Monetary fields are 18-decimal fixed-point integers encoded as strings. */
-export const WalletRecord = z.object({
+export const EpochSummary = z.object({
   spec_version: z.number().int().min(0).max(0xffff),
-  chain_id: z.number().int().nonnegative(),
+  chain_id: u64,
   wallet: Address,
-  from_block: z.number().int().nonnegative(),
-  to_block: z.number().int().nonnegative(),
-  realized_pnl: intString,
-  unrealized_pnl: intString,
-  volume_usd: uintString,
-  untracked_proceeds: uintString,
-  max_drawdown_usd: uintString,
-  max_drawdown_bps: z.number().int().nonnegative().nullable(),
-  wins: z.number().int().nonnegative(),
-  losses: z.number().int().nonnegative(),
-  fill_count: z.number().int().nonnegative(),
-  unpriced_fills: z.number().int().nonnegative(),
-  first_block: z.number().int().nonnegative(),
-  last_block: z.number().int().nonnegative(),
-  flags: z.number().int().nonnegative(),
+  epoch: u64,
+  prev_epoch: u64.nullable(),
+  first_block: u64,
+  last_block: u64,
+  cum_realized_pnl: int,
+  cum_volume_usd: uint,
+  cum_untracked_proceeds: uint,
+  cum_wins: u64,
+  cum_losses: u64,
+  cum_fills: u64,
+  cum_unpriced_fills: u64,
+  unrealized_pnl: int,
+  open_level: int,
+  close_level: int,
+  high_level: int,
+  low_level: int,
+  intra_drawdown: uint,
+  capital_max: uint,
+  all_peak_level: int,
+  all_max_drawdown: uint,
+  all_max_capital: uint,
+  flags: u64,
+  state_hash: Hash,
 });
-export type WalletRecord = z.infer<typeof WalletRecord>;
+export type EpochSummary = z.infer<typeof EpochSummary>;
 
 export const Flags = {
   PARTIAL: 1 << 0,
@@ -42,7 +52,7 @@ export const Flags = {
   UNTRACKED_HEAVY: 1 << 2,
 } as const;
 
-const UNDEFINED_U32 = 0xffffffff;
+const NONE_U64 = (1n << 64n) - 1n;
 
 function be(value: bigint, bytes: number, signed = false): Uint8Array {
   const bits = BigInt(bytes * 8);
@@ -79,31 +89,40 @@ function concat(parts: Uint8Array[]): Uint8Array {
 }
 
 /** Canonical encoding (spec §9.1), without the leaf prefix and type tag. */
-export function encodeRecord(r: WalletRecord): Uint8Array {
+export function encodeSummary(s: EpochSummary): Uint8Array {
+  const B = BigInt;
   return concat([
-    be(BigInt(r.spec_version), 2),
-    be(BigInt(r.chain_id), 8),
-    fromHex(r.wallet),
-    be(BigInt(r.from_block), 8),
-    be(BigInt(r.to_block), 8),
-    be(BigInt(r.realized_pnl), 16, true),
-    be(BigInt(r.unrealized_pnl), 16, true),
-    be(BigInt(r.volume_usd), 16),
-    be(BigInt(r.untracked_proceeds), 16),
-    be(BigInt(r.max_drawdown_usd), 16),
-    be(BigInt(r.max_drawdown_bps ?? UNDEFINED_U32), 4),
-    be(BigInt(r.wins), 4),
-    be(BigInt(r.losses), 4),
-    be(BigInt(r.fill_count), 4),
-    be(BigInt(r.unpriced_fills), 4),
-    be(BigInt(r.first_block), 8),
-    be(BigInt(r.last_block), 8),
-    be(BigInt(r.flags), 4),
+    be(B(s.spec_version), 2),
+    be(B(s.chain_id), 8),
+    fromHex(s.wallet),
+    be(B(s.epoch), 8),
+    be(s.prev_epoch === null ? NONE_U64 : B(s.prev_epoch), 8),
+    be(B(s.first_block), 8),
+    be(B(s.last_block), 8),
+    be(B(s.cum_realized_pnl), 16, true),
+    be(B(s.cum_volume_usd), 16),
+    be(B(s.cum_untracked_proceeds), 16),
+    be(B(s.cum_wins), 8),
+    be(B(s.cum_losses), 8),
+    be(B(s.cum_fills), 8),
+    be(B(s.cum_unpriced_fills), 8),
+    be(B(s.unrealized_pnl), 16, true),
+    be(B(s.open_level), 16, true),
+    be(B(s.close_level), 16, true),
+    be(B(s.high_level), 16, true),
+    be(B(s.low_level), 16, true),
+    be(B(s.intra_drawdown), 16),
+    be(B(s.capital_max), 16),
+    be(B(s.all_peak_level), 16, true),
+    be(B(s.all_max_drawdown), 16),
+    be(B(s.all_max_capital), 16),
+    be(B(s.flags), 4),
+    fromHex(s.state_hash),
   ]);
 }
 
-export function recordLeaf(r: WalletRecord): string {
-  return toHex(keccak_256(concat([new Uint8Array([0x00, 0x01]), encodeRecord(r)])));
+export function summaryLeaf(s: EpochSummary): string {
+  return toHex(keccak_256(concat([new Uint8Array([0x00, 0x01]), encodeSummary(s)])));
 }
 
 function compare(a: Uint8Array, b: Uint8Array): number {
@@ -124,4 +143,73 @@ export function computeRoot(leaf: string, proof: string[]): string {
 
 export function verifyProof(root: string, leaf: string, proof: string[]): boolean {
   return computeRoot(leaf, proof) === root.toLowerCase();
+}
+
+// ---------------------------------------------------------------- windows
+
+export interface WindowStats {
+  from_epoch: number;
+  to_epoch: number;
+  realized_pnl: string;
+  unrealized_pnl: string;
+  volume_usd: string;
+  untracked_proceeds: string;
+  wins: number;
+  losses: number;
+  fill_count: number;
+  unpriced_fills: number;
+  max_drawdown_usd: string;
+  max_drawdown_bps: number | null;
+  max_capital: string;
+  active_epochs: number;
+  first_block: number;
+  flags: number;
+}
+
+const max = (a: bigint, b: bigint) => (a > b ? a : b);
+
+/**
+ * Window metrics from summaries (spec §6.5). `prior` is the wallet's latest
+ * summary before `fromEpoch`; `window` is every summary in
+ * `[fromEpoch, toEpoch]`, ascending. Returns null if `window` is empty.
+ */
+export function foldWindow(
+  fromEpoch: number,
+  toEpoch: number,
+  prior: EpochSummary | null,
+  window: EpochSummary[],
+): WindowStats | null {
+  const last = window[window.length - 1];
+  if (!last) return null;
+  const B = BigInt;
+  const base = (f: (s: EpochSummary) => string | number) => (prior ? B(f(prior)) : 0n);
+
+  let peak = prior ? B(prior.close_level) : B(window[0]!.open_level);
+  let dd = 0n;
+  let capital = 0n;
+  for (const s of window) {
+    dd = max(max(dd, B(s.intra_drawdown)), max(0n, peak - B(s.low_level)));
+    peak = max(peak, B(s.high_level));
+    capital = max(capital, B(s.capital_max));
+  }
+  const bps = capital > 0n ? (dd * 10_000n) / capital : null;
+
+  return {
+    from_epoch: fromEpoch,
+    to_epoch: toEpoch,
+    realized_pnl: (B(last.cum_realized_pnl) - base((s) => s.cum_realized_pnl)).toString(),
+    unrealized_pnl: last.unrealized_pnl,
+    volume_usd: (B(last.cum_volume_usd) - base((s) => s.cum_volume_usd)).toString(),
+    untracked_proceeds: (B(last.cum_untracked_proceeds) - base((s) => s.cum_untracked_proceeds)).toString(),
+    wins: last.cum_wins - Number(base((s) => s.cum_wins)),
+    losses: last.cum_losses - Number(base((s) => s.cum_losses)),
+    fill_count: last.cum_fills - Number(base((s) => s.cum_fills)),
+    unpriced_fills: last.cum_unpriced_fills - Number(base((s) => s.cum_unpriced_fills)),
+    max_drawdown_usd: dd.toString(),
+    max_drawdown_bps: bps === null ? null : Number(bps > 0xfffffffen ? 0xfffffffen : bps),
+    max_capital: capital.toString(),
+    active_epochs: window.length,
+    first_block: last.first_block,
+    flags: last.flags,
+  };
 }
