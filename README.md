@@ -44,7 +44,8 @@ spec is the source of truth; the code is one implementation of it.
 |---|---|---|
 | [`scoring-spec/`](scoring-spec/) | Versioned metric definitions | Markdown |
 | [`crates/merk-core/`](crates/merk-core/) | Deterministic scoring + Merkle commitments. No I/O, so it can run unchanged inside a zkVM | Rust |
-| [`crates/merk-indexer/`](crates/merk-indexer/) | RPC ingestion, event decoding, Postgres persistence | Rust |
+| [`crates/merk-indexer/`](crates/merk-indexer/) | RPC ingestion, event decoding, Postgres persistence, epoch scoring and audit | Rust |
+| [`crates/merk-program/`](crates/merk-program/) | Stage 1 statement: a summary is the correct replay of committed inputs. Native, and an SP1 guest | Rust |
 | [`contracts/`](contracts/) | On-chain root commitment (verifier + staking later) | Solidity / Foundry |
 | [`api/`](api/) | REST API: records with proofs, roots, leaderboards | TypeScript |
 | [`mcp/`](mcp/) | MCP server: `get_record`, `prove_claim`, `verify_claim` | TypeScript |
@@ -57,7 +58,7 @@ spec is the source of truth; the code is one implementation of it.
 git clone --recurse-submodules https://github.com/merk-sh/merk && cd merk
 cp .env.example .env   # set MERK_RPC_URL, POSTGRES_PASSWORD and DATABASE_URL
 
-# Rust: core and indexer
+# Rust: core, indexer, stage 1 program
 cargo test --workspace
 
 # Contracts

@@ -4,6 +4,23 @@ What shipped, what broke, and the evidence. Newest first.
 
 ---
 
+## 2026-11-03: stage 1 statement, checked on mainnet data
+
+**Shipped.** `merk-program`: given only committed inputs, it re-derives one
+wallet's epoch summary and checks it is the committed one. An SP1 guest wraps
+it; a separate CI workflow builds the guest.
+([b77a7c8](https://github.com/merk-sh/merk/commit/b77a7c8),
+[8f0161f](https://github.com/merk-sh/merk/commit/8f0161f))
+
+**Checked.** `merk-indexer audit` re-derived all 3,318 summaries across five
+test epochs of mainnet data from committed inputs alone, in under 8 seconds.
+On a real wallet's input, dropping one event, doubling one price, inflating
+the prior PnL or claiming the wallet was new were each rejected.
+
+**Cost to fix later.** That wallet's proof input is about 800 KB, mostly the
+epoch's full price set. Fine for now; the first thing to slim before proving
+at scale.
+
 ## 2026-11-03: ops hygiene
 
 **Shipped.** The committer key now reaches only the committer container; the
