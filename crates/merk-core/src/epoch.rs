@@ -253,6 +253,9 @@ pub fn advance(
         intra: 0,
         capital: state.ledger.capital_deployed(quote),
     };
+    // Capital held at the open counts toward the all-time maximum too, so a
+    // window fold over every epoch always equals the all-time values.
+    state.max_capital = state.max_capital.max(path.capital);
     let observe = |s: &mut WalletState, path: &mut Path, t: u64| {
         let x = level(s, t);
         path.high = path.high.max(x);
@@ -701,6 +704,18 @@ mod tests {
                 assert_eq!(pair[1].open_level, pair[0].close_level);
             }
         }
+    }
+
+    #[test]
+    fn capital_at_open_counts_all_time() {
+        // Carried in with $1,000 deployed (e.g. pre-history at mark), sold in the epoch.
+        let mut st = WalletState::default();
+        st.ledger.transfer_in(TSLA, 10 * SCALE, Some(1_000 * SCALE));
+        let prices = PriceBook::new([tsla(10, 100)]).with_fixed(USD, SCALE);
+        let ev = [fill(10, 10, TSLA, 10 * SCALE, USD, 1_000 * SCALE)];
+        let s = advance(&mut st, &params(0), &ev, &prices, &[]).unwrap();
+        assert_eq!(s.capital_max, 1_000 * SCALE);
+        assert_eq!(s.all_max_capital, s.capital_max);
     }
 
     #[test]
