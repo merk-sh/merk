@@ -46,9 +46,43 @@ one whole token, 18 decimals.
 greatest `timestamp ≤ t`. If no such point exists, or it is older than
 `MAX_PRICE_AGE = 3600` seconds, the token is **unpriced** at `t`.
 
-**Quote set.** The spec version declares a set of quote assets (v0: the
-chain's USD stablecoin(s)). Quote assets are priced like any other token but
-are excluded from win/loss counting (§6.3) and capital deployed (§6.2).
+**Quote set.** The spec version declares a set of quote assets. Quote assets
+have a **fixed** price of exactly 1 USD at all times (a stated peg
+assumption), are excluded from win/loss counting (§6.3) and from capital
+deployed (§6.2), and are committed as price inputs with `timestamp = 0`.
+
+**Chain inputs (v0, chain 4663).**
+
+| Role | Token | Address |
+|---|---|---|
+| Quote | USDG | `0x5fc5360d0400a0fd4f2af552add042d716f1d168` |
+| Bridge | WETH | `0x0bd7d308f8e1639fab988df18a8011f41eacad73` |
+
+### 3.1 Price derivation (v0 source: `onchain-v0`)
+
+v0 derives every price from the same on-chain fills it scores, so prices need
+no external feed and anyone can reproduce them from chain data alone.
+
+1. **Direct samples.** A fill with the quote asset on exactly one side, whose
+   quote leg is at least `MIN_TRADE_USD = 10` USD, gives the other token a unit
+   price `usd × 10^18 ÷ qty`.
+2. **Bridged samples.** A fill with a bridge token on exactly one side and a
+   non-quote, non-bridge token on the other gives a unit price by valuing the
+   bridge leg at the bridge token's price (§3 lookup rule, using points derived
+   from direct samples only), subject to the same minimum.
+3. **Points.** For each token and each block in which it has a sample, the
+   point's price is the **lower median** of all of that token's samples whose
+   timestamp is within the trailing `PRICE_WINDOW = 600` seconds (inclusive),
+   and its timestamp is the block timestamp. A point exists only if the window
+   holds at least `MIN_SAMPLES = 3` samples from at least `MIN_WALLETS = 2`
+   distinct wallets.
+
+Samples come from every wallet's fills, not just the wallet being scored.
+
+The median and the sample/wallet minimums mean that a single anomalous fill
+(dust amounts, fee-on-transfer tokens, mis-attributed outputs) or one wallet
+trading with itself cannot set a price. Tokens that trade too thinly to meet
+the minimums are unpriced, and fills in them are flagged (§7).
 
 ## 4. Events
 
@@ -84,8 +118,15 @@ The ledger holds, per token:
 
 ### 5.1 Fill value
 
-`fill_value` is the USD value of the `bought` leg at the fill's timestamp. If
-the bought token is unpriced, the `sold` leg is used. If both are unpriced the
+`fill_value` is the USD value of the fill at its timestamp, taken from the
+first priced leg in this order:
+
+1. a leg in a quote asset (so a fill against USDG is valued at exactly the
+   USDG paid or received);
+2. the `bought` leg;
+3. the `sold` leg.
+
+If no leg is priced the
 fill is **unpriced**: it is skipped entirely, counted in `unpriced_fills`, and
 the record is flagged `PARTIAL`.
 
@@ -248,5 +289,9 @@ path to that epoch's root.
    evidence.
 6. **Wallet linkage.** One operator can split activity across wallets to hide
    losers. v0 scores per wallet only.
-7. **Rounding.** Truncation favors neither side on average but is not
+7. **Price manipulation.** Two colluding wallets can still meet the §3.1
+   minimums for a token nobody else trades. Options: higher wallet minimums,
+   pool-liquidity thresholds, or excluding a wallet's own fills when pricing
+   its holdings.
+8. **Rounding.** Truncation favors neither side on average but is not
    symmetric for negative values; confirm this is acceptable.
