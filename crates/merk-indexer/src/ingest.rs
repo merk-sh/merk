@@ -1,9 +1,10 @@
 //! Backfill and tail loops.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use futures::StreamExt;
 use merk_core::Address;
 use tokio_postgres::Client;
 
@@ -74,14 +75,37 @@ impl<'a> Ingest<'a> {
         let logs = self.rpc.get_logs(from, to, &decode::TOPICS).await?;
         let decoded = decode::decode_logs(&logs)?;
 
-        let mut blocks = BTreeSet::new();
+        // Block number → (hash, timestamp). Taken from the logs when the
+        // provider includes them; otherwise fetched from block headers.
+        // Some providers return `blockTimestamp: 0x0` for non-head blocks, so
+        // zero is treated as missing.
+        let mut blocks: BTreeMap<u64, Option<(String, u64)>> = BTreeMap::new();
         for l in &logs {
-            blocks.insert(quantity(&l.block_number)?);
+            let meta = match (&l.block_hash, &l.block_timestamp) {
+                (Some(h), Some(t)) => Some((h.clone(), quantity(t)?)).filter(|m| m.1 > 0),
+                _ => None,
+            };
+            let entry = blocks.entry(quantity(&l.block_number)?).or_insert(None);
+            if entry.is_none() {
+                *entry = meta;
+            }
         }
-        let mut headers = Vec::with_capacity(blocks.len());
-        for b in &blocks {
-            headers.push(self.rpc.block_header(*b).await?);
-        }
+        let rpc = self.rpc;
+        let headers: Vec<(u64, String, u64)> = futures::stream::iter(blocks)
+            .map(|(number, meta)| async move {
+                match meta {
+                    Some((hash, ts)) => Ok((number, hash, ts)),
+                    None => {
+                        let h = rpc.block_header(number).await?;
+                        Ok::<_, anyhow::Error>((number, h.hash, quantity(&h.timestamp)?))
+                    }
+                }
+            })
+            .buffer_unordered(16)
+            .collect::<Vec<_>>()
+            .await
+            .into_iter()
+            .collect::<Result<_>>()?;
 
         let mut new_tokens = BTreeSet::new();
         for f in &decoded.fills {
@@ -92,16 +116,21 @@ impl<'a> Ingest<'a> {
             new_tokens.insert(t.token);
         }
         new_tokens.retain(|t| !self.tokens.contains(t));
-        for token in new_tokens {
-            let decimals = self.rpc.decimals(&token.to_string()).await;
+        let found: Vec<(Address, Option<u8>)> = futures::stream::iter(new_tokens)
+            .map(|t| async move { (t, rpc.decimals(&t.to_string()).await) })
+            .buffer_unordered(16)
+            .collect()
+            .await;
+        for (token, decimals) in found {
             db::insert_token(self.db, &token, decimals).await?;
             self.tokens.insert(token);
         }
 
         let tx = self.db.transaction().await?;
-        for h in &headers {
-            let hash = hex::decode(h.hash.trim_start_matches("0x")).unwrap_or_default();
-            db::insert_block(&tx, quantity(&h.number)?, &hash, quantity(&h.timestamp)?).await?;
+        for (number, hash, ts) in &headers {
+            let hash = hex::decode(hash.trim_start_matches("0x")).unwrap_or_default();
+            anyhow::ensure!(*ts > 0, "block {number} has no timestamp");
+            db::insert_block(&tx, *number, &hash, *ts).await?;
         }
         db::insert_decoded(&tx, &decoded).await?;
         db::set_cursor(&tx, to).await?;

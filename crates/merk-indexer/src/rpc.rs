@@ -30,12 +30,16 @@ pub struct Log {
     pub log_index: String,
     #[serde(default)]
     pub removed: bool,
+    /// Not part of the base spec; included by many providers.
+    #[serde(default)]
+    pub block_hash: Option<String>,
+    #[serde(default)]
+    pub block_timestamp: Option<String>,
 }
 
 /// The subset of a block header we use.
 #[derive(Clone, Debug, Deserialize)]
 pub struct BlockHeader {
-    pub number: String,
     pub hash: String,
     pub timestamp: String,
 }
@@ -147,5 +151,25 @@ impl Rpc {
         }
         let d = u64::from_str_radix(&hex[48..64], 16).ok()?;
         (d <= 77).then_some(d as u8)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_carries_block_metadata() {
+        let l: Log = serde_json::from_str(
+            r#"{"address":"0x01","topics":[],"data":"0x","blockNumber":"0x10","blockHash":"0xab",
+                "blockTimestamp":"0x6aea2c8d","transactionHash":"0x02","transactionIndex":"0x0",
+                "logIndex":"0x0","removed":false}"#,
+        )
+        .unwrap();
+        assert_eq!(l.block_hash.as_deref(), Some("0xab"));
+        assert_eq!(
+            quantity(l.block_timestamp.as_deref().unwrap()).unwrap(),
+            1_793_731_725
+        );
     }
 }

@@ -23,6 +23,7 @@ tokio.workspace = true
 reqwest.workspace = true
 tokio-postgres.workspace = true
 clap.workspace = true
+futures.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 

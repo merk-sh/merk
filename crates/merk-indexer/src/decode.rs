@@ -283,6 +283,8 @@ mod tests {
             transaction_index: "0x1".into(),
             log_index: format!("0x{log_index:x}"),
             removed: false,
+            block_hash: None,
+            block_timestamp: None,
         }
     }
 
@@ -296,6 +298,8 @@ mod tests {
             transaction_index: "0x1".into(),
             log_index: format!("0x{log_index:x}"),
             removed: false,
+            block_hash: None,
+            block_timestamp: None,
         }
     }
 
