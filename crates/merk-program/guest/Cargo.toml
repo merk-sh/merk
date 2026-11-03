@@ -1,0 +1,14 @@
+# SP1 guest for the stage 1 transition statement. Built with the SP1
+# toolchain (`cargo prove build`), so it is excluded from the workspace.
+[package]
+name = "merk-program-guest"
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[workspace]
+
+[dependencies]
+merk-program = { path = ".." }
+sp1-zkvm = "6"

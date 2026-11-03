@@ -1,0 +1,31 @@
+name: zkvm
+
+# Builds the stage 1 SP1 guest. Separate from ci.yml while the guest is
+# experimental, so a toolchain change cannot block the main checks.
+on:
+  push:
+    branches: [main]
+    paths: ["crates/**", ".github/workflows/zkvm.yml"]
+  pull_request:
+    paths: ["crates/**", ".github/workflows/zkvm.yml"]
+  schedule:
+    - cron: "37 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  guest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: install SP1 toolchain
+        run: |
+          curl -L https://sp1up.succinct.xyz | bash
+          echo "$HOME/.sp1/bin" >> "$GITHUB_PATH"
+      - run: sp1up
+      - run: cargo prove --version
+      - name: build guest
+        working-directory: crates/merk-program/guest
+        run: cargo prove build
