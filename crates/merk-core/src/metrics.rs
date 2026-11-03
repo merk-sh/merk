@@ -58,7 +58,24 @@ impl Drawdown {
     }
 }
 
-fn fill_value(f: &Fill, prices: &PriceBook) -> Option<u128> {
+/// USD value of a fill (spec §5.1): a quote-asset leg if there is one,
+/// otherwise the bought leg, otherwise the sold leg.
+fn fill_value(f: &Fill, prices: &PriceBook, quote: &BTreeSet<Address>) -> Option<u128> {
+    let leg = |token: &Address, amount: u128| {
+        prices
+            .price_at(token, f.timestamp)
+            .and_then(|p| value(amount, p))
+    };
+    if quote.contains(&f.sold_token) {
+        if let Some(v) = leg(&f.sold_token, f.sold_amount) {
+            return Some(v);
+        }
+    }
+    if quote.contains(&f.bought_token) {
+        if let Some(v) = leg(&f.bought_token, f.bought_amount) {
+            return Some(v);
+        }
+    }
     prices
         .price_at(&f.bought_token, f.timestamp)
         .and_then(|p| value(f.bought_amount, p))
@@ -143,7 +160,7 @@ pub fn score_wallet(params: &ScoreParams, events: &[Event], prices: &PriceBook) 
                     if in_window {
                         rec.fill_count += 1;
                     }
-                    match fill_value(f, prices) {
+                    match fill_value(f, prices, quote) {
                         None => {
                             if in_window {
                                 rec.unpriced_fills += 1;
@@ -331,6 +348,20 @@ mod tests {
         assert_eq!(r.realized_pnl, 50 * SCALE as i128);
         assert_eq!(r.fill_count, 1);
         assert_eq!(r.wins, 1);
+    }
+
+    #[test]
+    fn quote_leg_sets_cost_basis() {
+        // Market says TSLA is $110, but the wallet paid exactly $100 USD.
+        let events = vec![
+            fill(1, USD, 100 * SCALE, TSLA, SCALE),
+            fill(2, TSLA, SCALE, USD, 130 * SCALE),
+        ];
+        let prices =
+            PriceBook::new([price(TSLA, 1, 110), price(TSLA, 2, 130)]).with_fixed(USD, SCALE);
+        let r = score_wallet(&params(0, 2), &events, &prices);
+        assert_eq!(r.realized_pnl, 30 * SCALE as i128);
+        assert_eq!(r.volume_usd, 230 * SCALE);
     }
 
     #[test]
