@@ -18,7 +18,7 @@
   "dependencies": {
     "@merk-sh/mcp": "file:../mcp",
     "pg": "^8.23.0",
-    "viem": "^2.57.16",
+    "viem": "^2.58.10",
     "zod": "^4.0.0"
   },
   "devDependencies": {
